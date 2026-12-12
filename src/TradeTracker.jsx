@@ -1,5 +1,10 @@
 import { useState, useEffect, useMemo, useCallback, useRef, useLayoutEffect } from "react";
 import { TrendingUp, TrendingDown, ChevronLeft, ChevronRight, AlertCircle, Activity, Pencil, Trash2, SquarePen, Download, Copy, ListX } from "lucide-react";
+import { parseOptionSymbol, computeRealized, legRemovals, applyRemovals } from "./lib/trades.js";
+import {
+  buildBackup, parseBackup, applyBackup, summarizeData, readBackupMeta,
+  recordExport, snoozeReminder, backupReminder, backupFileName,
+} from "./lib/backup.js";
 import { AreaChart, Area, ComposedChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer, CartesianGrid, ReferenceLine } from "recharts";
 import { APP_VERSION } from "./version";
 
@@ -28,25 +33,6 @@ function fmt(v) {
   return `${v >= 0 ? '+' : '-'}$${abs}`;
 }
 
-// Parses OCC-style option symbols like "SPY260616C00754000" or "SPY  260616C00754000"
-// into { root, right, strike, dateLabel, label }. Returns null for plain equity tickers.
-function parseOptionSymbol(raw) {
-  if (!raw) return null;
-  const compact = raw.replace(/\s+/g, '');
-  const m = compact.match(/^([A-Z]{1,6})(\d{6})([CP])(\d{8})$/);
-  if (!m) return null;
-  const [, root, yymmdd, right, strikeRaw] = m;
-  const mm = parseInt(yymmdd.slice(2, 4), 10);
-  const dd = parseInt(yymmdd.slice(4, 6), 10);
-  const yy = yymmdd.slice(0, 2);
-  const strike = parseInt(strikeRaw, 10) / 1000;
-  const strikeLabel = strike % 1 === 0 ? strike.toFixed(0) : strike.toFixed(2);
-  const rightLabel = right === 'C' ? 'Call' : 'Put';
-  const dateLabel = `${mm}/${dd}/${yy}`;
-  const expirationISO = `20${yy}-${String(mm).padStart(2, '0')}-${String(dd).padStart(2, '0')}`;
-  return { root, right: rightLabel, strike, dateLabel, expirationISO, label: `${root} $${strikeLabel} ${rightLabel} · ${dateLabel}` };
-}
-
 // The expiration date (ISO) for an option position, whichever account it
 // came from — Robinhood encodes it in the OCC symbol, Schwab carries it as
 // a separate `expiration` field (already M/D or M/D/YY from the sheet).
@@ -69,181 +55,6 @@ function optionExpirationISO(t) {
   }
   const opt = parseOptionSymbol(t.symbol);
   return opt ? opt.expirationISO : null;
-}
-
-// Builds a realized-trade row for one matched (lot, closing-transaction) pair.
-// isShort true means covering a short (txn is the buy, lot is the short-open sell).
-function closeLot(lot, txn, matched, mult, isShort) {
-  return {
-    symbol: txn.symbol, desc: txn.desc, qty: matched,
-    buyPrice: isShort ? txn.price : lot.price,
-    sellPrice: isShort ? lot.price : txn.price,
-    openDate: lot.date, closeDate: txn.date,
-    pnl: (isShort ? lot.price - txn.price : txn.price - lot.price) * matched * mult,
-    isOption: mult === 100, isShort,
-    account: lot.account || txn.account,
-    // role 'close' = the closing transaction (the sell for a long, the
-    // buy-to-close for a short); role 'open' = the opening lot it matched.
-    // Merged rows (see the grouping in computeRealized) concatenate these,
-    // so always filter by role rather than by position in the array.
-    legs: [{ idx: txn._idx, qty: matched, role: 'close' }, { idx: lot.idx, qty: matched, role: 'open' }],
-  };
-}
-
-// Sums, per raw trades-array index, how much quantity to trim when deleting
-// the given realized rows. By default only the closing legs are counted, so
-// the opening lots they matched go back to being open positions; pass
-// withOpening to also remove those opening lots.
-function legRemovals(rows, withOpening = false) {
-  const removeQty = {};
-  for (const r of rows) {
-    for (const leg of r.legs || []) {
-      if (leg.role !== 'close' && !withOpening) continue;
-      removeQty[leg.idx] = (removeQty[leg.idx] || 0) + leg.qty;
-    }
-  }
-  return removeQty;
-}
-
-// Removes and returns the queue entry matching a manually-picked lot
-// (identified by its open date + price, since that survives array edits
-// better than a positional index), or null if there's no such lot anymore.
-function takeTargetedLot(queue, targetDate, targetPrice) {
-  if (targetDate == null || targetPrice == null) return null;
-  const pos = queue.findIndex((l) => l.date === targetDate && Math.abs(l.price - targetPrice) < 1e-6);
-  if (pos === -1) return null;
-  return { lot: queue[pos], pos };
-}
-
-// FIFO-match buy/sell legs per symbol. Handles both long trades (buy→sell)
-// and short trades like sold puts (sell→buy). Each direction uses its own lot
-// queue. A sell (or buy-to-close) can pin itself to a specific lot via
-// targetLotDate/targetLotPrice — set from the manual-trade lot picker — to
-// support cases like "sell against the lower-cost tax lot", ahead of FIFO.
-function computeRealized(trades) {
-  const sorted = trades
-    .map((t, idx) => ({ ...t, _idx: idx }))
-    .sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
-  const longLots = {};
-  const shortLots = {};
-  const realized = [];
-  for (const t of sorted) {
-    const mult = parseOptionSymbol(t.symbol) ? 100 : 1;
-    const key = `${t.account}|${t.symbol}`;
-    if (!longLots[key]) longLots[key] = [];
-    if (!shortLots[key]) shortLots[key] = [];
-    if (t.side === 'buy') {
-      if (shortLots[key].length > 0) {
-        // Buy-to-close a short position (e.g. buying back a sold put)
-        let remaining = t.qty;
-        const targeted = takeTargetedLot(shortLots[key], t.targetLotDate, t.targetLotPrice);
-        if (targeted) {
-          const { lot, pos } = targeted;
-          const matched = Math.min(remaining, lot.qty);
-          realized.push(closeLot(lot, t, matched, mult, true));
-          lot.qty -= matched;
-          remaining -= matched;
-          if (lot.qty <= 1e-9) shortLots[key].splice(pos, 1);
-        }
-        while (remaining > 1e-9 && shortLots[key].length) {
-          const lot = shortLots[key][0];
-          const matched = Math.min(remaining, lot.qty);
-          realized.push(closeLot(lot, t, matched, mult, true));
-          lot.qty -= matched;
-          remaining -= matched;
-          if (lot.qty <= 1e-9) shortLots[key].shift();
-        }
-        if (remaining > 1e-9) longLots[key].push({ qty: remaining, price: t.price, date: t.date, account: t.account, idx: t._idx });
-      } else {
-        longLots[key].push({ qty: t.qty, price: t.price, date: t.date, account: t.account, idx: t._idx });
-      }
-    } else {
-      if (longLots[key].length > 0) {
-        // Sell-to-close a long position
-        let remaining = t.qty;
-        const targeted = takeTargetedLot(longLots[key], t.targetLotDate, t.targetLotPrice);
-        if (targeted) {
-          const { lot, pos } = targeted;
-          const matched = Math.min(remaining, lot.qty);
-          realized.push(closeLot(lot, t, matched, mult, false));
-          lot.qty -= matched;
-          remaining -= matched;
-          if (lot.qty <= 1e-9) longLots[key].splice(pos, 1);
-        }
-        while (remaining > 1e-9 && longLots[key].length) {
-          const lot = longLots[key][0];
-          const matched = Math.min(remaining, lot.qty);
-          realized.push(closeLot(lot, t, matched, mult, false));
-          lot.qty -= matched;
-          remaining -= matched;
-          if (lot.qty <= 1e-9) longLots[key].shift();
-        }
-        if (remaining > 1e-9) shortLots[key].push({ qty: remaining, price: t.price, date: t.date, account: t.account, idx: t._idx });
-      } else {
-        // Sell-to-open a short position (e.g. selling a put)
-        shortLots[key].push({ qty: t.qty, price: t.price, date: t.date, account: t.account, idx: t._idx });
-      }
-    }
-  }
-  const openPositions = [];
-  for (const [key, arr] of Object.entries(longLots)) {
-    const remaining = arr.filter((l) => l.qty > 1e-9);
-    if (!remaining.length) continue;
-    const symbol = key.slice(key.indexOf('|') + 1);
-    const totalQty = remaining.reduce((s, l) => s + l.qty, 0);
-    const totalCost = remaining.reduce((s, l) => s + l.qty * l.price, 0);
-    openPositions.push({
-      symbol, qty: totalQty, avgPrice: totalCost / totalQty,
-      account: remaining[0]?.account || '',
-      openDate: remaining.reduce((min, l) => (!min || l.date < min ? l.date : min), null),
-      isShort: false,
-      lots: remaining.map((l) => ({ idx: l.idx, qty: l.qty, price: l.price, date: l.date })),
-    });
-  }
-  for (const [key, arr] of Object.entries(shortLots)) {
-    const remaining = arr.filter((l) => l.qty > 1e-9);
-    if (!remaining.length) continue;
-    const symbol = key.slice(key.indexOf('|') + 1);
-    const totalQty = remaining.reduce((s, l) => s + l.qty, 0);
-    const totalCost = remaining.reduce((s, l) => s + l.qty * l.price, 0);
-    openPositions.push({
-      symbol, qty: totalQty, avgPrice: totalCost / totalQty,
-      account: remaining[0]?.account || '',
-      openDate: remaining.reduce((min, l) => (!min || l.date < min ? l.date : min), null),
-      isShort: true,
-      lots: remaining.map((l) => ({ idx: l.idx, qty: l.qty, price: l.price, date: l.date })),
-    });
-  }
-
-  // Group legs closed at the same price on the same day (e.g. one sell filled
-  // against several buy lots at different prices, or several same-priced sell
-  // fills logged as separate records) into a single row with a qty-weighted
-  // avg entry price, instead of one row per matched lot/fill. Shares only —
-  // options (esp. 0DTE, which often have several distinct same-day trades at
-  // the same fill price) are kept as separate rows.
-  const groups = new Map();
-  realized.forEach((r, i) => {
-    const closePrice = r.isShort ? r.buyPrice : r.sellPrice;
-    const key = r.isOption ? `opt-${i}` : `${r.symbol}|${r.account}|${r.closeDate}|${closePrice}|${r.isShort}`;
-    let g = groups.get(key);
-    if (!g) {
-      g = { ...r, buyNotional: r.buyPrice * r.qty, sellNotional: r.sellPrice * r.qty, legs: [...r.legs] };
-      groups.set(key, g);
-    } else {
-      g.qty += r.qty;
-      g.pnl += r.pnl;
-      g.buyNotional += r.buyPrice * r.qty;
-      g.sellNotional += r.sellPrice * r.qty;
-      g.legs.push(...r.legs);
-      if (r.openDate < g.openDate) g.openDate = r.openDate;
-    }
-  });
-  const coalesced = [...groups.values()].map((g) => {
-    const { buyNotional, sellNotional, ...rest } = g;
-    return { ...rest, buyPrice: buyNotional / g.qty, sellPrice: sellNotional / g.qty };
-  });
-
-  return { realized: coalesced, openPositions };
 }
 
 // A realized row can only be safely hand-edited when it maps 1:1 onto a single
@@ -489,6 +300,7 @@ export default function TradeTracker() {
   const [chartView, setChartView] = useState('line'); // 'line' | 'candles'
   const [selectedDay, setSelectedDay] = useState(null);
   const [loaded, setLoaded] = useState(false);
+  const [backupMeta, setBackupMeta] = useState(() => readBackupMeta(localStorage));
   const [year, setYear] = useState(new Date().getFullYear());
   const [month, setMonth] = useState(new Date().getMonth());
   const calendarRef = useRef(null);
@@ -920,14 +732,7 @@ export default function TradeTracker() {
     if (activeAccount === 'robinhood') {
       const removeQty = legRemovals(dayTrades);
       setTrades((prev) => {
-        const updated = prev
-          .map((t, i) => {
-            const rem = removeQty[i];
-            if (!rem) return t;
-            const newQty = t.qty - rem;
-            return newQty > 1e-9 ? { ...t, qty: newQty } : null;
-          })
-          .filter(Boolean);
+        const updated = applyRemovals(prev, removeQty);
         try {
           const raw = localStorage.getItem('trades-data');
           const parsed = raw ? JSON.parse(raw) : {};
@@ -966,14 +771,7 @@ export default function TradeTracker() {
     if (activeAccount === 'robinhood') {
       const removeQty = legRemovals([t], withOpening);
       setTrades((prev) => {
-        const updated = prev
-          .map((tr, i) => {
-            const rem = removeQty[i];
-            if (!rem) return tr;
-            const newQty = tr.qty - rem;
-            return newQty > 1e-9 ? { ...tr, qty: newQty } : null;
-          })
-          .filter(Boolean);
+        const updated = applyRemovals(prev, removeQty);
         try {
           const raw = localStorage.getItem('trades-data');
           const parsed = raw ? JSON.parse(raw) : {};
@@ -1443,6 +1241,11 @@ export default function TradeTracker() {
   const monthPnl = monthEntry ? monthEntry[1].day + monthEntry[1].swing : null;
   const selectedTrades = selectedDay ? (dayPnl[selectedDay]?.trades || []) : realized.slice().reverse().slice(0, 20);
   const hasData = activeAccount === 'robinhood' ? trades.length > 0 : (schwabRealized.length > 0 || schwabOpen.length > 0);
+  // Backup reminder: shown once anything is stored (either broker) and there's
+  // been no export in REMIND_AFTER_DAYS days, unless snoozed.
+  const reminder = backupReminder(backupMeta, {
+    hasData: loaded && (trades.length > 0 || schwabRealized.length > 0 || schwabOpen.length > 0),
+  });
 
   const exportCsv = useCallback(() => {
     const header = ['Symbol', 'Type', 'Side', 'Qty', 'Buy Price', 'Sell Price', 'Open Date', 'Close Date', 'P&L', 'Account'];
@@ -1763,6 +1566,25 @@ export default function TradeTracker() {
               Load trades
             </button>
           </div>
+        </div>
+      )}
+
+      {reminder.show && (
+        <div style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap', background: 'rgba(245,158,11,0.08)', border: `1px solid ${COLORS.amber}`, color: COLORS.amber, borderRadius: 8, padding: '8px 14px', marginBottom: 20, fontSize: 13 }}>
+          <AlertCircle size={15} style={{ flexShrink: 0 }} />
+          <span style={{ flex: '1 1 240px' }}>
+            {reminder.daysSince === null
+              ? 'You haven’t backed up your data yet. It only lives in this browser.'
+              : `Your last backup was ${reminder.daysSince} days ago. Your data only lives in this browser.`}
+          </span>
+          <button onClick={() => { try { setBackupMeta(downloadBackup()); } catch (_) { setError('Could not create the backup file.'); } }}
+            style={{ background: COLORS.amber, color: COLORS.bg, border: 'none', borderRadius: 6, padding: '5px 12px', fontSize: 12, fontWeight: 700, cursor: 'pointer' }}>
+            Back up now
+          </button>
+          <button onClick={() => setBackupMeta(snoozeReminder(localStorage))}
+            style={{ background: 'none', color: COLORS.amber, border: `1px solid ${COLORS.amber}`, borderRadius: 6, padding: '5px 12px', fontSize: 12, fontWeight: 600, cursor: 'pointer' }}>
+            Remind me tomorrow
+          </button>
         </div>
       )}
 
@@ -2225,7 +2047,7 @@ export default function TradeTracker() {
       )}
 
       {showBackup && (
-        <BackupModal onClose={() => setShowBackup(false)} />
+        <BackupModal onClose={() => setShowBackup(false)} onExported={setBackupMeta} />
       )}
 
       {editingTrade && (
@@ -2419,21 +2241,53 @@ function TickerPnlModal({ tickerByMonth, onClose }) {
   );
 }
 
-function BackupModal({ onClose }) {
+// Builds a full backup of every app key and downloads it as a .json file,
+// then records the export time for the backup reminder.
+function downloadBackup() {
+  const backup = buildBackup(localStorage, { appVersion: APP_VERSION });
+  const blob = new Blob([JSON.stringify(backup, null, 2)], { type: 'application/json' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = backupFileName();
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  URL.revokeObjectURL(url);
+  return recordExport(localStorage);
+}
+
+function formatBackupAge(iso) {
+  if (!iso) return 'never';
+  const d = new Date(iso);
+  const days = Math.floor((Date.now() - d.getTime()) / 86400000);
+  const when = d.toLocaleString('en-US', { month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit' });
+  return days <= 0 ? `today, ${when}` : `${days} day${days === 1 ? '' : 's'} ago (${when})`;
+}
+
+function BackupModal({ onClose, onExported }) {
   const [importText, setImportText] = useState('');
+  const [fileName, setFileName] = useState(null);
   const [copied, setCopied] = useState(false);
   const [error, setError] = useState(null);
+  const [meta, setMeta] = useState(() => readBackupMeta(localStorage));
+  const fileInputRef = useRef(null);
 
-  const exportJson = useMemo(() => {
-    const data = {};
-    try { const raw = localStorage.getItem('trades-data'); if (raw) data['trades-data'] = JSON.parse(raw); } catch (_) {}
-    try { const raw = localStorage.getItem('trades-data-schwab'); if (raw) data['trades-data-schwab'] = JSON.parse(raw); } catch (_) {}
-    return JSON.stringify(data, null, 2);
-  }, []);
+  const backup = useMemo(() => buildBackup(localStorage, { appVersion: APP_VERSION }), []);
+  const exportJson = useMemo(() => JSON.stringify(backup, null, 2), [backup]);
+  const exportSummary = summarizeData(backup.data) || 'nothing yet';
+
+  const exported = (nextMeta) => { setMeta(nextMeta); onExported?.(nextMeta); };
+
+  const download = () => {
+    setError(null);
+    try { exported(downloadBackup()); } catch (_) { setError('Could not create the backup file.'); }
+  };
 
   const copyToClipboard = async () => {
     try {
       await navigator.clipboard.writeText(exportJson);
+      exported(recordExport(localStorage));
       setCopied(true);
       setTimeout(() => setCopied(false), 2000);
     } catch (_) {
@@ -2441,28 +2295,43 @@ function BackupModal({ onClose }) {
     }
   };
 
+  const pickFile = (e) => {
+    const file = e.target.files && e.target.files[0];
+    e.target.value = '';
+    if (!file) return;
+    setError(null);
+    const reader = new FileReader();
+    reader.onload = () => { setImportText(String(reader.result || '')); setFileName(file.name); };
+    reader.onerror = () => setError('Could not read that file.');
+    reader.readAsText(file);
+  };
+
   const loadBackup = () => {
     setError(null);
     let parsed;
     try {
-      parsed = JSON.parse(importText);
-    } catch (_) {
-      setError('That doesn’t look like valid JSON.');
+      parsed = parseBackup(importText);
+    } catch (err) {
+      setError(err.message);
       return;
     }
-    if (!parsed['trades-data'] && !parsed['trades-data-schwab']) {
-      setError('No recognizable trade data found in that JSON.');
-      return;
-    }
-    if (!window.confirm('Load this backup? This will overwrite the trade data currently stored here.')) return;
+    const from = parsed.exportedAt ? ` from ${new Date(parsed.exportedAt).toLocaleString()}` : '';
+    const msg = `Load this backup${from}?\n\nIt contains: ${summarizeData(parsed.data)}.\n\n`
+      + 'This replaces that data in this browser. Download a backup of what is here now first if you might want it back.';
+    if (!window.confirm(msg)) return;
     try {
-      if (parsed['trades-data']) localStorage.setItem('trades-data', JSON.stringify(parsed['trades-data']));
-      if (parsed['trades-data-schwab']) localStorage.setItem('trades-data-schwab', JSON.stringify(parsed['trades-data-schwab']));
+      applyBackup(localStorage, parsed.data);
       window.location.reload();
-    } catch (_) {
-      setError('Could not save that backup to this browser.');
+    } catch (err) {
+      setError(err.message);
     }
   };
+
+  const sectionLabel = { fontSize: 11, letterSpacing: 1, color: COLORS.dim, textTransform: 'uppercase', marginBottom: 8 };
+  const blurb = { fontSize: 12, color: COLORS.muted, marginBottom: 10, lineHeight: 1.5 };
+  const primaryBtn = { background: COLORS.text, color: COLORS.bg, border: 'none', borderRadius: 6, padding: '7px 14px', fontSize: 12.5, fontWeight: 600, cursor: 'pointer' };
+  const secondaryBtn = { background: 'none', color: COLORS.muted, border: `1px solid ${COLORS.border}`, borderRadius: 6, padding: '7px 14px', fontSize: 12.5, fontWeight: 600, cursor: 'pointer' };
+  const textareaStyle = { width: '100%', height: 110, background: COLORS.bg, color: COLORS.text, border: `1px solid ${COLORS.border}`, borderRadius: 6, padding: 10, fontSize: 11.5, fontFamily: MONO, resize: 'vertical', boxSizing: 'border-box', marginBottom: 10 };
 
   return (
     <div onClick={onClose}
@@ -2475,31 +2344,43 @@ function BackupModal({ onClose }) {
             style={{ background: 'none', border: 'none', color: COLORS.dim, cursor: 'pointer', fontSize: 20, lineHeight: 1, padding: 4 }}>×</button>
         </div>
 
-        <div style={{ fontSize: 11, letterSpacing: 1, color: COLORS.dim, textTransform: 'uppercase', marginBottom: 8 }}>Export</div>
-        <div style={{ fontSize: 12, color: COLORS.muted, marginBottom: 10, lineHeight: 1.5 }}>
-          Copy this and paste it into the app running elsewhere (another localhost, a Netlify deploy, etc.) to bring your trades and notes with you.
+        <div style={sectionLabel}>Export</div>
+        <div style={blurb}>
+          Saves everything the app stores in this browser: {exportSummary}.
+          Keep the file somewhere safe — clearing your browser data deletes the copy here.
         </div>
-        <textarea readOnly value={exportJson} onClick={(e) => e.target.select()}
-          style={{ width: '100%', height: 130, background: COLORS.bg, color: COLORS.text, border: `1px solid ${COLORS.border}`, borderRadius: 6, padding: 10, fontSize: 11.5, fontFamily: MONO, resize: 'vertical', boxSizing: 'border-box', marginBottom: 10 }} />
-        <button onClick={copyToClipboard}
-          style={{ background: COLORS.text, color: COLORS.bg, border: 'none', borderRadius: 6, padding: '7px 14px', fontSize: 12.5, fontWeight: 600, cursor: 'pointer' }}>
-          {copied ? 'Copied!' : 'Copy to clipboard'}
-        </button>
+        <div style={{ fontSize: 11.5, color: COLORS.dim, marginBottom: 10 }}>Last backup: {formatBackupAge(meta.lastExportAt)}</div>
+        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginBottom: 10 }}>
+          <button onClick={download} style={primaryBtn}>
+            <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}><Download size={13} /> Download backup file</span>
+          </button>
+          <button onClick={copyToClipboard} style={secondaryBtn}>{copied ? 'Copied!' : 'Copy to clipboard'}</button>
+        </div>
+        <details>
+          <summary style={{ fontSize: 11.5, color: COLORS.dim, cursor: 'pointer', marginBottom: 8 }}>Show backup JSON</summary>
+          <textarea readOnly value={exportJson} onClick={(e) => e.target.select()} style={textareaStyle} />
+        </details>
 
-        <div style={{ fontSize: 11, letterSpacing: 1, color: COLORS.dim, textTransform: 'uppercase', margin: '20px 0 8px' }}>Import</div>
-        <div style={{ fontSize: 12, color: COLORS.muted, marginBottom: 10, lineHeight: 1.5 }}>
-          Paste a backup copied from another instance, then load it. This overwrites the data stored in this browser.
+        <div style={{ ...sectionLabel, marginTop: 20 }}>Import</div>
+        <div style={blurb}>
+          Load a backup file, or paste backup JSON (older copied backups work too).
+          This replaces the matching data in this browser.
         </div>
-        <textarea value={importText} onChange={(e) => setImportText(e.target.value)}
-          placeholder="Paste backup JSON here…"
-          style={{ width: '100%', height: 130, background: COLORS.bg, color: COLORS.text, border: `1px solid ${COLORS.border}`, borderRadius: 6, padding: 10, fontSize: 11.5, fontFamily: MONO, resize: 'vertical', boxSizing: 'border-box', marginBottom: 10 }} />
+        <input ref={fileInputRef} type="file" accept=".json,application/json" onChange={pickFile} style={{ display: 'none' }} />
+        <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 10 }}>
+          <button onClick={() => fileInputRef.current?.click()} style={secondaryBtn}>Choose backup file…</button>
+          {fileName && <span style={{ fontSize: 11.5, color: COLORS.dim, fontFamily: MONO }}>{fileName}</span>}
+        </div>
+        <textarea value={importText} onChange={(e) => { setImportText(e.target.value); setFileName(null); }}
+          placeholder="…or paste backup JSON here"
+          style={textareaStyle} />
         {error && (
           <div style={{ display: 'flex', gap: 8, alignItems: 'center', background: 'rgba(240,80,110,0.1)', border: `1px solid ${COLORS.red}`, color: COLORS.red, borderRadius: 8, padding: '10px 14px', marginBottom: 10, fontSize: 13 }}>
-            <AlertCircle size={15} /> {error}
+            <AlertCircle size={15} style={{ flexShrink: 0 }} /> {error}
           </div>
         )}
         <button onClick={loadBackup} disabled={!importText.trim()}
-          style={{ background: COLORS.text, color: COLORS.bg, border: 'none', borderRadius: 6, padding: '7px 14px', fontSize: 12.5, fontWeight: 600, cursor: importText.trim() ? 'pointer' : 'default', opacity: importText.trim() ? 1 : 0.5 }}>
+          style={{ ...primaryBtn, cursor: importText.trim() ? 'pointer' : 'default', opacity: importText.trim() ? 1 : 0.5 }}>
           Load backup
         </button>
       </div>
