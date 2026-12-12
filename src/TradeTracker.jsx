@@ -1,30 +1,18 @@
 import { useState, useEffect, useMemo, useCallback, useRef, useLayoutEffect } from "react";
 import { TrendingUp, TrendingDown, ChevronLeft, ChevronRight, AlertCircle, Activity, Pencil, Trash2, SquarePen, Download, Copy, ListX } from "lucide-react";
-import { parseOptionSymbol, computeRealized, legRemovals, applyRemovals } from "./lib/trades.js";
+import { parseOptionSymbol, computeRealized, legRemovals, applyRemovals, parseRobinhoodImport, mergeImportedTrades } from "./lib/trades.js";
 import {
   buildBackup, parseBackup, applyBackup, summarizeData, readBackupMeta,
   recordExport, snoozeReminder, backupReminder, backupFileName,
 } from "./lib/backup.js";
 import { AreaChart, Area, ComposedChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer, CartesianGrid, ReferenceLine } from "recharts";
 import { APP_VERSION } from "./version";
+import { COLORS, MONO, SANS } from "./theme.js";
+import { buildJournalTrades, linkEntries, tradeStatus } from "./lib/journal.js";
+import { useJournalStore } from "./journal/store.js";
+import { accountName as journalAccountName } from "./journal/ui.jsx";
+import JournalApp from "./journal/JournalApp.jsx";
 
-const COLORS = {
-  bg: "#0A0C10",
-  panel: "#12151B",
-  panel2: "#161A21",
-  border: "#1E232B",
-  text: "#E7E9ED",
-  dim: "#6B7280",
-  muted: "#8B92A0",
-  green: "#22C55E",
-  greenBg: "rgba(34,197,94,",
-  red: "#F0506E",
-  redBg: "rgba(240,80,110,",
-  amber: "#F2A93B",
-};
-
-const MONO = 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
-const SANS = '-apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
 const MONTHS = ['January','February','March','April','May','June','July','August','September','October','November','December'];
 const DOWS = ['S','M','T','W','T','F','S'];
 
@@ -301,6 +289,10 @@ export default function TradeTracker() {
   const [selectedDay, setSelectedDay] = useState(null);
   const [loaded, setLoaded] = useState(false);
   const [backupMeta, setBackupMeta] = useState(() => readBackupMeta(localStorage));
+  // Which screen is showing: dashboard, journal, review, stats or choices.
+  const [view, setView] = useState({ name: 'dashboard' });
+  const journalStore = useJournalStore();
+  const navigate = useCallback((next) => { setView(next); window.scrollTo?.(0, 0); }, []);
   const [year, setYear] = useState(new Date().getFullYear());
   const [month, setMonth] = useState(new Date().getMonth());
   const calendarRef = useRef(null);
@@ -347,32 +339,8 @@ export default function TradeTracker() {
   const importTrades = useCallback((rawText) => {
     setError(null);
     try {
-      const clean = rawText.replace(/```json|```/g, '').trim();
-      const start = clean.indexOf('[');
-      const end = clean.lastIndexOf(']');
-      if (start === -1 || end === -1) throw new Error('Could not find a JSON array in the pasted text');
-
-      const parsed = JSON.parse(clean.slice(start, end + 1));
-      const incoming = parsed
-        .map((t) => ({ date: t.d || t.date, symbol: t.s || t.symbol, desc: t.n || t.desc || '', side: t.a || t.side, qty: Number(t.q ?? t.qty), price: Number(t.p ?? t.price), account: t.c || t.account || '' }))
-        .filter((t) => t.date && t.symbol && t.qty > 0 && t.price > 0 && (t.side === 'buy' || t.side === 'sell'));
-
-      if (!incoming.length) throw new Error('No valid trades found in the pasted data');
-
-      const keyOf = (t) => `${t.date}|${t.symbol}|${t.side}|${t.qty}|${t.price}`;
-      const existingCounts = {};
-      for (const t of trades) {
-        const k = keyOf(t);
-        existingCounts[k] = (existingCounts[k] || 0) + 1;
-      }
-      const merged = [...trades];
-      let added = 0;
-      for (const t of incoming) {
-        const k = keyOf(t);
-        const have = existingCounts[k] || 0;
-        if (have > 0) { existingCounts[k] = have - 1; } else { merged.push(t); added++; }
-      }
-      merged.sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
+      const incoming = parseRobinhoodImport(rawText);
+      const { merged, added } = mergeImportedTrades(trades, incoming);
 
       setTrades(merged);
       const now = new Date().toISOString();
@@ -973,6 +941,22 @@ export default function TradeTracker() {
   // ── Derived data ──────────────────────────────────────────────────────────────
   const { realized: rhRealized, openPositions } = useMemo(() => computeRealized(trades), [trades]);
 
+  // ── Journal: every trade (Robinhood + Schwab) with its entry and status ──
+  const journalTrades = useMemo(
+    () => buildJournalTrades({ rhTrades: trades, rhRealized, schwabRealized, schwabOpen }),
+    [trades, rhRealized, schwabRealized, schwabOpen],
+  );
+  const journalRows = useMemo(() => {
+    const links = linkEntries(journalTrades, journalStore.journal);
+    return journalTrades.map((trade) => {
+      const link = links.get(trade.id);
+      const entry = link ? link.entry : undefined;
+      return { trade, entryId: link ? link.entryId : null, entry, status: tradeStatus(trade, entry, journalStore.settings) };
+    });
+  }, [journalTrades, journalStore.journal, journalStore.settings]);
+  const journalAccounts = useMemo(() => [...new Set(journalTrades.map((t) => journalAccountName(t.account)))].sort(), [journalTrades]);
+  const toReviewCount = useMemo(() => journalRows.filter((r) => r.status === 'to_review').length, [journalRows]);
+
   // Normalized open-positions list for the Open Positions modal — Robinhood's
   // rows already have this shape; Schwab's open rows carry buyPrice instead
   // of avgPrice and have no long/short concept, so map them onto the same
@@ -1243,6 +1227,7 @@ export default function TradeTracker() {
   const hasData = activeAccount === 'robinhood' ? trades.length > 0 : (schwabRealized.length > 0 || schwabOpen.length > 0);
   // Backup reminder: shown once anything is stored (either broker) and there's
   // been no export in REMIND_AFTER_DAYS days, unless snoozed.
+  const onDash = view.name === 'dashboard';
   const reminder = backupReminder(backupMeta, {
     hasData: loaded && (trades.length > 0 || schwabRealized.length > 0 || schwabOpen.length > 0),
   });
@@ -1290,32 +1275,32 @@ export default function TradeTracker() {
         </div>
         <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
           {/* Account toggle */}
-          <div style={{ display: 'flex', background: COLORS.panel, border: `1px solid ${COLORS.border}`, borderRadius: 8, padding: 3, gap: 2 }}>
+          {onDash && <div style={{ display: 'flex', background: COLORS.panel, border: `1px solid ${COLORS.border}`, borderRadius: 8, padding: 3, gap: 2 }}>
             {['robinhood', 'schwab'].map(acct => (
               <button key={acct} onClick={() => switchAccount(acct)}
                 style={{ background: activeAccount === acct ? COLORS.text : 'none', color: activeAccount === acct ? COLORS.bg : COLORS.muted, border: 'none', borderRadius: 6, padding: '5px 14px', fontSize: 12.5, fontWeight: 600, cursor: 'pointer', transition: 'all .15s' }}>
                 {acct === 'robinhood' ? 'Robinhood' : 'Schwab'}
               </button>
             ))}
-          </div>
+          </div>}
 
           <button onClick={() => setShowBackup(true)}
             style={{ background: 'none', color: COLORS.muted, border: `1px solid ${COLORS.border}`, borderRadius: 6, padding: '8px 16px', fontSize: 13, fontWeight: 600, cursor: 'pointer' }}>
             Backup
           </button>
-          {hasData && (
+          {onDash && hasData && (
             <button onClick={exportCsv} title="Export realized trades as CSV"
               style={{ display: 'flex', alignItems: 'center', gap: 6, background: 'none', color: COLORS.muted, border: `1px solid ${COLORS.border}`, borderRadius: 6, padding: '8px 16px', fontSize: 13, fontWeight: 600, cursor: 'pointer' }}>
               <Download size={13} /> CSV
             </button>
           )}
-          {hasData && (
+          {onDash && hasData && (
             <button onClick={() => setShowTickerPnl(true)}
               style={{ background: 'none', color: COLORS.muted, border: `1px solid ${COLORS.border}`, borderRadius: 6, padding: '8px 16px', fontSize: 13, fontWeight: 600, cursor: 'pointer' }}>
               P&L by ticker
             </button>
           )}
-          {activeAccount === 'robinhood' ? (
+          {!onDash ? null : activeAccount === 'robinhood' ? (
             <>
               <button onClick={() => { setShowManualTrade(s => !s); setImportNote(null); }}
                 style={{ display: 'flex', alignItems: 'center', gap: 8, background: showManualTrade ? COLORS.panel2 : 'none', color: showManualTrade ? COLORS.muted : COLORS.text, border: `1px solid ${COLORS.border}`, borderRadius: 6, padding: '8px 16px', fontSize: 13, fontWeight: 600, cursor: 'pointer' }}>
@@ -1341,6 +1326,50 @@ export default function TradeTracker() {
         </div>
       </div>
 
+      {/* ── Navigation ── */}
+      <div style={{ display: 'flex', gap: 4, borderBottom: `1px solid ${COLORS.border}`, marginBottom: 20 }}>
+        {[['dashboard', 'Dashboard'], ['journal', 'Journal'], ['stats', 'Stats']].map(([name, label]) => {
+          const active = view.name === name || (name === 'journal' && (view.name === 'review' || view.name === 'choices'));
+          return (
+            <button key={name} onClick={() => navigate({ name })}
+              style={{ background: 'none', border: 'none', borderBottom: `2px solid ${active ? COLORS.text : 'transparent'}`, color: active ? COLORS.text : COLORS.muted, padding: '8px 14px', marginBottom: -1, fontSize: 13.5, fontWeight: 600, cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 7 }}>
+              {label}
+              {name === 'journal' && toReviewCount > 0 && (
+                <span title={`${toReviewCount} trades to review`} style={{ background: COLORS.amber, color: COLORS.bg, borderRadius: 999, fontSize: 10.5, fontWeight: 800, padding: '1px 7px', fontFamily: MONO }}>{toReviewCount}</span>
+              )}
+            </button>
+          );
+        })}
+      </div>
+
+      {reminder.show && (
+        <div style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap', background: 'rgba(245,158,11,0.08)', border: `1px solid ${COLORS.amber}`, color: COLORS.amber, borderRadius: 8, padding: '8px 14px', marginBottom: 20, fontSize: 13 }}>
+          <AlertCircle size={15} style={{ flexShrink: 0 }} />
+          <span style={{ flex: '1 1 240px' }}>
+            {reminder.daysSince === null
+              ? 'You haven’t backed up your data yet. It only lives in this browser.'
+              : `Your last backup was ${reminder.daysSince} days ago. Your data only lives in this browser.`}
+          </span>
+          <button onClick={() => { try { setBackupMeta(downloadBackup()); } catch (_) { setError('Could not create the backup file.'); } }}
+            style={{ background: COLORS.amber, color: COLORS.bg, border: 'none', borderRadius: 6, padding: '5px 12px', fontSize: 12, fontWeight: 700, cursor: 'pointer' }}>
+            Back up now
+          </button>
+          <button onClick={() => setBackupMeta(snoozeReminder(localStorage))}
+            style={{ background: 'none', color: COLORS.amber, border: `1px solid ${COLORS.amber}`, borderRadius: 6, padding: '5px 12px', fontSize: 12, fontWeight: 600, cursor: 'pointer' }}>
+            Remind me tomorrow
+          </button>
+        </div>
+      )}
+
+      {journalStore.saveError && (
+        <div style={{ display: 'flex', gap: 8, alignItems: 'center', background: 'rgba(240,80,110,0.1)', border: `1px solid ${COLORS.red}`, color: COLORS.red, borderRadius: 8, padding: '10px 14px', marginBottom: 20, fontSize: 13 }}>
+          <AlertCircle size={15} /> {journalStore.saveError}
+        </div>
+      )}
+
+      {!onDash ? (
+        <JournalApp view={view} navigate={navigate} rows={journalRows} store={journalStore} accounts={journalAccounts} />
+      ) : (<>
       {/* ── Manual trade entry panel ── */}
       {activeAccount === 'robinhood' && showManualTrade && (
         <div style={{ background: COLORS.panel, border: `1px solid ${COLORS.border}`, borderRadius: 10, padding: 16, marginBottom: 20 }}>
@@ -1569,24 +1598,6 @@ export default function TradeTracker() {
         </div>
       )}
 
-      {reminder.show && (
-        <div style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap', background: 'rgba(245,158,11,0.08)', border: `1px solid ${COLORS.amber}`, color: COLORS.amber, borderRadius: 8, padding: '8px 14px', marginBottom: 20, fontSize: 13 }}>
-          <AlertCircle size={15} style={{ flexShrink: 0 }} />
-          <span style={{ flex: '1 1 240px' }}>
-            {reminder.daysSince === null
-              ? 'You haven’t backed up your data yet. It only lives in this browser.'
-              : `Your last backup was ${reminder.daysSince} days ago. Your data only lives in this browser.`}
-          </span>
-          <button onClick={() => { try { setBackupMeta(downloadBackup()); } catch (_) { setError('Could not create the backup file.'); } }}
-            style={{ background: COLORS.amber, color: COLORS.bg, border: 'none', borderRadius: 6, padding: '5px 12px', fontSize: 12, fontWeight: 700, cursor: 'pointer' }}>
-            Back up now
-          </button>
-          <button onClick={() => setBackupMeta(snoozeReminder(localStorage))}
-            style={{ background: 'none', color: COLORS.amber, border: `1px solid ${COLORS.amber}`, borderRadius: 6, padding: '5px 12px', fontSize: 12, fontWeight: 600, cursor: 'pointer' }}>
-            Remind me tomorrow
-          </button>
-        </div>
-      )}
 
       {error && (
         <div style={{ display: 'flex', gap: 8, alignItems: 'center', background: 'rgba(240,80,110,0.1)', border: `1px solid ${COLORS.red}`, color: COLORS.red, borderRadius: 8, padding: '10px 14px', marginBottom: 20, fontSize: 13 }}>
@@ -2041,6 +2052,8 @@ export default function TradeTracker() {
           </div>
         </div>
       )}
+
+      </>)}
 
       {showTickerPnl && (
         <TickerPnlModal tickerByMonth={tickerByMonth} onClose={() => setShowTickerPnl(false)} />

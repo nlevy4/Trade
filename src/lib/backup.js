@@ -10,6 +10,7 @@ export const APP_DATA_KEYS = [
   'trades-data-schwab',   // Schwab realized + open rows, notes
   'trade-journal',        // per-trade review entries (Phase 2)
   'journal-settings',     // editable journal choice lists (Phase 2)
+  'journal-day-notes',    // one note per trading day (Phase 2)
   'app-settings',         // account sizes and other settings
 ];
 
@@ -55,7 +56,7 @@ function validateData(data) {
   if (sw !== undefined && !(isPlainObject(sw) && (Array.isArray(sw.realized) || Array.isArray(sw.open)))) {
     problems.push('Schwab data ("trades-data-schwab") has no realized or open list.');
   }
-  for (const key of ['trade-journal', 'journal-settings', 'app-settings']) {
+  for (const key of ['trade-journal', 'journal-settings', 'journal-day-notes', 'app-settings']) {
     if (data[key] !== undefined && !isPlainObject(data[key])) problems.push(`"${key}" is not an object.`);
   }
   return problems;
@@ -101,6 +102,7 @@ export function summarizeData(data) {
   const j = data['trade-journal'];
   if (j) parts.push(`${Object.keys(j).length} journal entr${Object.keys(j).length === 1 ? 'y' : 'ies'}`);
   if (data['journal-settings']) parts.push('journal choices');
+  if (data['journal-day-notes']) parts.push(`${Object.keys(data['journal-day-notes']).length} day notes`);
   if (data['app-settings']) parts.push('settings');
   return parts.join(', ');
 }

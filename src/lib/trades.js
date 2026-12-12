@@ -207,3 +207,41 @@ export function applyRemovals(trades, removeQty) {
     })
     .filter(Boolean);
 }
+
+// Parses pasted Robinhood JSON (the import format in the README) into raw
+// trade rows. Throws an Error with a user-facing message.
+export function parseRobinhoodImport(rawText) {
+  const clean = rawText.replace(/```json|```/g, '').trim();
+  const start = clean.indexOf('[');
+  const end = clean.lastIndexOf(']');
+  if (start === -1 || end === -1) throw new Error('Could not find a JSON array in the pasted text');
+
+  const parsed = JSON.parse(clean.slice(start, end + 1));
+  const incoming = parsed
+    .map((t) => ({ date: t.d || t.date, symbol: t.s || t.symbol, desc: t.n || t.desc || '', side: t.a || t.side, qty: Number(t.q ?? t.qty), price: Number(t.p ?? t.price), account: t.c || t.account || '' }))
+    .filter((t) => t.date && t.symbol && t.qty > 0 && t.price > 0 && (t.side === 'buy' || t.side === 'sell'));
+
+  if (!incoming.length) throw new Error('No valid trades found in the pasted data');
+  return incoming;
+}
+
+// Adds imported rows to the existing history, skipping ones already there
+// (matched by date/symbol/side/qty/price, counting duplicates), then sorts by
+// date. Existing rows keep their relative order.
+export function mergeImportedTrades(trades, incoming) {
+  const keyOf = (t) => `${t.date}|${t.symbol}|${t.side}|${t.qty}|${t.price}`;
+  const existingCounts = {};
+  for (const t of trades) {
+    const k = keyOf(t);
+    existingCounts[k] = (existingCounts[k] || 0) + 1;
+  }
+  const merged = [...trades];
+  let added = 0;
+  for (const t of incoming) {
+    const k = keyOf(t);
+    const have = existingCounts[k] || 0;
+    if (have > 0) { existingCounts[k] = have - 1; } else { merged.push(t); added++; }
+  }
+  merged.sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
+  return { merged, added };
+}

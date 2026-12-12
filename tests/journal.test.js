@@ -1,0 +1,228 @@
+import { describe, it, expect } from 'vitest';
+import { computeRealized, parseRobinhoodImport, mergeImportedTrades } from '../src/lib/trades.js';
+import {
+  buildJournalTrades, linkEntries, saveEntryPatch, tradeStatus, riskOf, canMarkReviewed,
+  mergeSettings, comboSetup, findItem, statsBy, itemLabel,
+} from '../src/lib/journal.js';
+
+const TODAY = '2026-12-12';
+const T = (date, symbol, side, qty, price, account = 'Individual') => ({ date, symbol, desc: '', side, qty, price, account });
+const build = (rhTrades, extra = {}) => buildJournalTrades({ rhTrades, today: TODAY, ...extra });
+const realizedTotal = (rh) => computeRealized(rh).realized.reduce((s, r) => s + r.pnl, 0);
+const sum = (trades) => trades.reduce((s, t) => s + t.pnl, 0);
+
+describe('trades: one position from open to flat', () => {
+  it('scale-in: several buys then one sell is one trade', () => {
+    const rh = [T('2026-11-02', 'CRM', 'buy', 3, 156), T('2026-11-03', 'CRM', 'buy', 1, 131), T('2026-11-04', 'CRM', 'buy', 6, 85), T('2026-11-05', 'CRM', 'sell', 10, 100)];
+    const [t, ...rest] = build(rh);
+    expect(rest).toHaveLength(0);
+    expect(t).toMatchObject({ status: 'closed', side: 'long', totalQty: 10, openDate: '2026-11-02', closeDate: '2026-11-05' });
+    expect(t.fills.map((f) => f.kind)).toEqual(['open', 'add', 'add', 'close']);
+    expect(t.avgEntry).toBeCloseTo((3 * 156 + 131 + 6 * 85) / 10);
+    expect(t.avgExit).toBe(100);
+    expect(t.pnl).toBeCloseTo(1000 - (468 + 131 + 510));
+    expect(t.pnl).toBeCloseTo(realizedTotal(rh));
+  });
+
+  it('scale-out: one buy and several sells is one trade; open until the last sell', () => {
+    const rh = [T('2026-11-02', 'NVDA', 'buy', 10, 180), T('2026-11-03', 'NVDA', 'sell', 4, 190), T('2026-11-06', 'NVDA', 'sell', 6, 200)];
+    const [t] = build(rh);
+    expect(build(rh)).toHaveLength(1);
+    expect(t.fills.map((f) => f.kind)).toEqual(['open', 'reduce', 'close']);
+    expect(t.avgExit).toBeCloseTo((4 * 190 + 6 * 200) / 10);
+    expect(t.pnl).toBeCloseTo(40 + 120);
+
+    const [partial] = build(rh.slice(0, 2));
+    expect(partial).toMatchObject({ status: 'open', openQty: 6, pnl: 40 });
+  });
+
+  it('short: sell first, buy back, P&L is entry minus exit', () => {
+    const rh = [T('2026-11-02', 'TSLA', 'sell', 5, 300), T('2026-11-04', 'TSLA', 'buy', 5, 280)];
+    const [t] = build(rh);
+    expect(t).toMatchObject({ side: 'short', status: 'closed', avgEntry: 300, avgExit: 280, pnl: 100 });
+    expect(t.pnlPct).toBeCloseTo(100 / 1500);
+  });
+
+  it('a sell larger than the position closes one trade and opens a short', () => {
+    const rh = [T('2026-11-02', 'AMD', 'buy', 5, 100), T('2026-11-03', 'AMD', 'sell', 8, 110), T('2026-11-05', 'AMD', 'buy', 3, 105)];
+    const trades = build(rh);
+    expect(trades.map((t) => [t.side, t.totalQty, t.status])).toEqual([['long', 5, 'closed'], ['short', 3, 'closed']]);
+    expect(trades[0].pnl).toBeCloseTo(50);
+    expect(trades[1].pnl).toBeCloseTo(15);
+    expect(sum(trades)).toBeCloseTo(realizedTotal(rh));
+  });
+
+  it('option: one contract position, P&L x100', () => {
+    const call = 'INTC260717C00150000';
+    const [t] = build([T('2026-06-02', call, 'buy', 1, 3.23), T('2026-06-03', call, 'sell', 1, 5.15)]);
+    expect(t).toMatchObject({ isOption: true, mult: 100, root: 'INTC', right: 'Call', strike: 150 });
+    expect(t.pnl).toBeCloseTo(192);
+    expect(t.label).toBe('INTC $150 Call · 7/17/26');
+  });
+
+  it('vertical spread: two legs opened and closed together become one trade', () => {
+    const long = 'SPY261218C00600000', short = 'SPY261218C00610000';
+    const rh = [
+      T('2026-11-02', long, 'buy', 2, 8.0), T('2026-11-02', short, 'sell', 2, 5.0),
+      T('2026-11-10', long, 'sell', 2, 10.0), T('2026-11-10', short, 'buy', 2, 6.0),
+    ];
+    const trades = build(rh);
+    expect(trades).toHaveLength(1);
+    const [s] = trades;
+    expect(s).toMatchObject({ isSpread: true, spreadType: 'debit', side: 'long', totalQty: 2, status: 'closed' });
+    expect(s.avgEntry).toBeCloseTo(3);
+    expect(s.avgExit).toBeCloseTo(4);
+    expect(s.pnl).toBeCloseTo(200);
+    expect(s.legs).toHaveLength(2);
+    expect(s.fills).toHaveLength(4);
+    expect(s.label).toBe('SPY $600/$610 Call spread · 12/18/26');
+  });
+
+  it('legs that were not opened together stay separate trades', () => {
+    const a = 'SPY261218P00500000', b = 'SPY261218P00490000';
+    const trades = build([T('2026-11-02', a, 'buy', 1, 5), T('2026-11-03', b, 'sell', 1, 3)]);
+    expect(trades).toHaveLength(2);
+    expect(trades.some((t) => t.isSpread)).toBe(false);
+  });
+
+  it('multi-day hold: hold time counts calendar days; open trades count to today', () => {
+    const [closed] = build([T('2026-10-01', 'GLD', 'buy', 2, 380), T('2026-10-15', 'GLD', 'sell', 2, 400)]);
+    expect(closed.holdDays).toBe(14);
+    const [dayTrade] = build([T('2026-10-01', 'QQQ', 'buy', 1, 500), T('2026-10-01', 'QQQ', 'sell', 1, 501)]);
+    expect(dayTrade.holdDays).toBe(0);
+    const [open] = build([T('2026-12-02', 'GLD', 'buy', 2, 380)]);
+    expect(open).toMatchObject({ status: 'open', holdDays: 10 });
+  });
+
+  it('keeps different accounts apart', () => {
+    const trades = build([T('2026-11-02', 'AAPL', 'buy', 1, 100, 'Individual'), T('2026-11-02', 'AAPL', 'buy', 1, 100, 'Roth IRA'), T('2026-11-03', 'AAPL', 'sell', 1, 110, 'Roth IRA')]);
+    expect(trades.map((t) => [t.account, t.status])).toEqual([['Individual', 'open'], ['Roth IRA', 'closed']]);
+    expect(trades[0].id).not.toBe(trades[1].id);
+  });
+
+  it('Schwab rows become one trade each, and their P&L is used as given', () => {
+    const trades = build([], {
+      schwabRealized: [{ symbol: 'SPY', tradeType: 'Call', expiration: '12/19', qty: 2, buyPrice: 1.5, sellPrice: 2.5, openDate: '2026-11-01', closeDate: '2026-11-03', pnl: 199.5, isOption: true, account: 'Schwab' }],
+      schwabOpen: [{ symbol: 'AAPL', tradeType: 'shares', expiration: '', qty: 10, buyPrice: 200, openDate: '2026-11-05', account: 'Schwab' }],
+    });
+    expect(trades.map((t) => [t.account, t.status, t.mult, t.pnl])).toEqual([['Schwab', 'closed', 100, 199.5], ['Schwab', 'open', 1, 0]]);
+  });
+
+  it('trade P&L always adds up to the realized total', () => {
+    const rh = [];
+    for (let i = 0; i < 60; i++) {
+      const sym = ['AAA', 'BBB', 'CCC'][i % 3];
+      rh.push(T(`2026-10-${String(1 + (i % 28)).padStart(2, '0')}`, sym, i % 4 < 2 ? 'buy' : 'sell', 1 + (i % 3), 10 + (i % 7)));
+    }
+    rh.sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
+    expect(sum(build(rh))).toBeCloseTo(realizedTotal(rh), 6);
+  });
+});
+
+describe('re-importing keeps journal entries', () => {
+  const history = [
+    T('2026-11-02', 'CRM', 'buy', 3, 156), T('2026-11-02', 'CRM', 'buy', 1, 131), T('2026-11-05', 'CRM', 'sell', 4, 150),
+    T('2026-11-06', 'NVDA', 'buy', 10, 180),
+  ];
+  const toPaste = (rows) => JSON.stringify(rows.map((t) => ({ d: t.date, s: t.symbol, a: t.side, q: t.qty, p: t.price, c: t.account })));
+
+  it('the same trades pasted again (in any order) keep their ids and entries', () => {
+    const before = build(history);
+    let journal = {};
+    for (const t of before) journal = saveEntryPatch(journal, t, null, { grade: 'A', setups: ['setups:no-setup'], status: 'reviewed' });
+
+    const shuffled = [...history].reverse();
+    const { merged, added } = mergeImportedTrades(history, parseRobinhoodImport(toPaste(shuffled)));
+    expect(added).toBe(0);
+    const after = build(merged);
+    expect(after.map((t) => t.id)).toEqual(before.map((t) => t.id));
+    const links = linkEntries(after, journal);
+    for (const t of after) expect(links.get(t.id).entry.grade).toBe('A');
+  });
+
+  it('a fresh import of the same history (empty app) keeps ids too', () => {
+    const before = build(history);
+    const { merged } = mergeImportedTrades([], parseRobinhoodImport(toPaste([...history].reverse())));
+    expect(build(merged).map((t) => t.id).sort()).toEqual(before.map((t) => t.id).sort());
+  });
+
+  it('new fills on an open trade keep its entry (found by key) and move it to the new id', () => {
+    const before = build(history);
+    const nvda = before.find((t) => t.symbol === 'NVDA');
+    const journal = saveEntryPatch({}, nvda, null, { initialStop: 170, entryNote: 'plan' });
+
+    const { merged, added } = mergeImportedTrades(history, parseRobinhoodImport(toPaste([...history, T('2026-11-09', 'NVDA', 'buy', 5, 185)])));
+    expect(added).toBe(1);
+    const grown = build(merged).find((t) => t.symbol === 'NVDA');
+    expect(grown.id).not.toBe(nvda.id);
+    expect(grown.key).toBe(nvda.key);
+    const link = linkEntries([grown], journal).get(grown.id);
+    expect(link).toMatchObject({ entryId: nvda.id, entry: { entryNote: 'plan' } });
+
+    const moved = saveEntryPatch(journal, grown, link.entryId, { currentStop: 175 });
+    expect(Object.keys(moved)).toEqual([grown.id]);
+    expect(moved[grown.id]).toMatchObject({ entryNote: 'plan', initialStop: 170, currentStop: 175 });
+  });
+});
+
+describe('review status, risk and R', () => {
+  const [closed] = build([T('2026-11-02', 'CRM', 'buy', 10, 100), T('2026-11-05', 'CRM', 'sell', 10, 110)]);
+  const [open] = build([T('2026-11-02', 'CRM', 'buy', 10, 100)]);
+
+  it('closed trades start as to review; open trades are open', () => {
+    expect(tradeStatus(closed, null, {})).toBe('to_review');
+    expect(tradeStatus(open, null, {})).toBe('open');
+    expect(tradeStatus(closed, { status: 'reviewed' }, {})).toBe('reviewed');
+  });
+
+  it('the skip-before cutoff marks older closed trades skipped unless set by hand', () => {
+    expect(tradeStatus(closed, null, { skipBefore: '2026-11-06' })).toBe('skipped');
+    expect(tradeStatus(closed, null, { skipBefore: '2026-11-05' })).toBe('to_review');
+    expect(tradeStatus(closed, { status: 'reviewed' }, { skipBefore: '2026-12-01' })).toBe('reviewed');
+  });
+
+  it('reviewed needs a grade and at least one setup', () => {
+    expect(canMarkReviewed({ grade: 'B' })).toBe(false);
+    expect(canMarkReviewed({ setups: ['x'] })).toBe(false);
+    expect(canMarkReviewed({ grade: 'B', setups: ['x'] })).toBe(true);
+  });
+
+  it('risk $ = |entry - stop| x qty, R = P&L / risk, % of account size', () => {
+    expect(riskOf(closed, { initialStop: 95 }, 50000)).toEqual({ stop: 95, riskDollars: 50, riskPct: 0.001, r: 2 });
+    expect(riskOf(closed, {}, 50000)).toEqual({ stop: null, riskDollars: null, riskPct: null, r: null });
+    const [opt] = build([T('2026-11-02', 'INTC260717C00150000', 'buy', 2, 3), T('2026-11-03', 'INTC260717C00150000', 'sell', 2, 4)]);
+    expect(riskOf(opt, { initialStop: 2 }).riskDollars).toBe(200);
+    expect(riskOf(opt, { initialStop: 2 }).r).toBe(1);
+  });
+});
+
+describe('choices and stats', () => {
+  it('fills missing lists with defaults and builds combo setups', () => {
+    const s = mergeSettings(null);
+    expect(s.lists.setups.map((i) => i.label)).toEqual(['Pennant or flag breakout', 'No setup']);
+    const bounce = findItem(s, 'actions', 'actions:bounce');
+    const ema9 = s.lists.levels.find((l) => l.label === '9 EMA');
+    expect(comboSetup(bounce, ema9).label).toBe('9 EMA bounce');
+    const orb15 = s.lists.tactics.find((t) => t.group === '15M' && t.label === 'ORB');
+    expect(itemLabel('tactics', orb15)).toBe('15M ORB');
+    const all = s.lists.tactics.map((t) => t.label);
+    expect(all).not.toContain('6/20');
+    expect(all.some((l) => /RDR/.test(l))).toBe(false);
+  });
+
+  it('stats per setup: count, win rate, avg R, total P&L, avg hold', () => {
+    const settings = mergeSettings(null);
+    const trades = build([
+      T('2026-11-02', 'A', 'buy', 10, 100), T('2026-11-04', 'A', 'sell', 10, 110),
+      T('2026-11-02', 'B', 'buy', 10, 100), T('2026-11-02', 'B', 'sell', 10, 95),
+    ]);
+    const rows = [
+      { trade: trades[0], entry: { setups: ['setups:no-setup'], initialStop: 95 } },
+      { trade: trades[1], entry: { setups: ['setups:no-setup', 'setups:pennant-or-flag-breakout'], initialStop: 97.5 } },
+    ];
+    const bySetup = statsBy(rows, 'setups', settings);
+    expect(bySetup[0]).toMatchObject({ label: 'No setup', count: 2, winRate: 0.5, totalPnl: 50, avgHold: 1 });
+    expect(bySetup[0].avgR).toBeCloseTo((2 + -2) / 2);
+    expect(bySetup[1]).toMatchObject({ label: 'Pennant or flag breakout', count: 1, winRate: 0 });
+  });
+});
