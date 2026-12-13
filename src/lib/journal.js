@@ -350,7 +350,6 @@ export const SETUP_TYPES = [
   { id: 'combo', label: 'Action + Level' },
   { id: 'pattern', label: 'Pattern' },
   { id: 'catalyst', label: 'Catalyst' },
-  { id: 'daytrade', label: 'Day trade' },
   { id: 'none', label: 'No setup' },
 ];
 
@@ -367,7 +366,6 @@ export function defaultLists() {
     setups: [
       { id: 'setups:pennant-or-flag-breakout', label: 'Pennant or flag breakout', type: 'pattern', hidden: false },
       ...OVEREXTENSION_SETUPS,
-      DAY_TRADE_SCALP,
       { id: 'setups:no-setup', label: 'No setup', type: 'none', hidden: false },
     ],
     tactics: withTacticScope(grouped('tactics', {
@@ -391,7 +389,10 @@ const OVEREXTENSION_SETUPS = [
   { id: 'setups:overextension-reversal', label: 'Overextension reversal', type: 'combo', standalone: true, hidden: false },
   { id: 'setups:overextension-short', label: 'Overextension short', type: 'combo', standalone: true, hidden: false },
 ];
-const SETTINGS_VERSION = 7;
+const SETTINGS_VERSION = 8;
+// v8: no "Day trade" setup tab (day trades use entry tactics). Its setups are
+// hidden, not deleted, so trades already tagged keep their label.
+const retireDayTradeSetups = (lists) => ({ ...lists, setups: lists.setups.map((x) => (x.type === 'daytrade' ? { ...x, type: 'pattern', hidden: true } : x)) });
 // v7: "Gamble" day-trade entry tactic (no timeframe).
 const GAMBLE = { id: 'tactics:other:gamble', label: 'Gamble', group: 'Other', hidden: false, scope: 'day' };
 const addGamble = (lists) => ({ ...lists, tactics: addMissing(lists.tactics, GAMBLE) });
@@ -478,6 +479,7 @@ export function mergeSettings(stored) {
   if (!hasList('tactics') || !(s.version >= 5)) lists = renameTouch(lists);
   if (s.lists && !(s.version >= 6)) lists = moveOverextension(lists);
   if (s.lists && !(s.version >= 7)) lists = addGamble(lists);
+  if (s.lists && !(s.version >= 8)) lists = retireDayTradeSetups(lists);
   return { version: SETTINGS_VERSION, skipBefore: s.skipBefore || null, lists };
 }
 
@@ -496,6 +498,32 @@ export function foldGambleTactics(rawSettings, journal) {
     if (e && ids.has(e.entryTactic)) nextJournal[k] = { ...e, entryTactic: GAMBLE.id };
   }
   return { settings: { ...settings, lists: { ...settings.lists, tactics } }, journal: nextJournal, changed: true };
+}
+
+// Removes tags that point at choices no longer in the lists (e.g. a setup
+// that was deleted while other trades still had it). Those are invisible on
+// the review page, so they could never be taken off by hand.
+const ENTRY_REFS = [['setups', 'setups', true], ['mistakes', 'mistakes', true], ['entryTactic', 'tactics', false], ['market', 'market', false], ['sector', 'sector', false]];
+export function pruneDanglingTags(settings, journal) {
+  const known = {};
+  for (const [, list] of ENTRY_REFS) known[list] = new Set((settings.lists[list] || []).map((i) => i.id));
+  let changed = false;
+  const next = { ...(journal || {}) };
+  for (const [k, e] of Object.entries(next)) {
+    if (!e || typeof e !== 'object') continue;
+    let patch = null;
+    for (const [field, list, multi] of ENTRY_REFS) {
+      const v = e[field];
+      if (multi && Array.isArray(v)) {
+        const kept = v.filter((id) => known[list].has(id));
+        if (kept.length !== v.length) (patch = patch || {})[field] = kept;
+      } else if (!multi && v && !known[list].has(v)) {
+        (patch = patch || {})[field] = null;
+      }
+    }
+    if (patch) { next[k] = { ...e, ...patch }; changed = true; }
+  }
+  return { journal: changed ? next : journal, changed };
 }
 
 // Display label for a list item ("5M ORB" for timeframe tactics).
@@ -555,13 +583,14 @@ export function statsBy(rows, dimensionId, settings, accountSizes = {}) {
   return [...acc.values()]
     .map((a) => ({
       id: a.id,
-      label: dim.list ? itemLabel(dim.list, findItem(settings, dim.list, a.id)) || '(deleted)' : a.id,
+      label: dim.list ? itemLabel(dim.list, findItem(settings, dim.list, a.id)) : a.id,
       count: a.count,
       winRate: a.count ? a.wins / a.count : 0,
       avgR: a.rCount ? a.rSum / a.rCount : null,
       totalPnl: a.pnl,
       avgHold: a.count ? a.holdSum / a.count : 0,
     }))
+    .filter((x) => x.label) // tags whose choice was deleted
     .sort((x, y) => y.count - x.count || y.totalPnl - x.totalPnl);
 }
 

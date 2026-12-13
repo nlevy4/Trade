@@ -63,7 +63,7 @@ ${n} trade${n === 1 ? '' : 's'} use it and will lose that tag. Use Hide instead 
         );
       })}
       <div style={{ marginTop: 8 }}>
-        <AddNew label="+ Add" groups={name === 'setups' ? ['Pattern', 'Catalyst', 'Day trade'] : meta.groups} onAdd={add} />
+        <AddNew label="+ Add" groups={name === 'setups' ? ['Pattern', 'Catalyst'] : meta.groups} onAdd={add} />
       </div>
     </div>
   );

@@ -3,7 +3,7 @@
 // re-importing trades never touches them). Every write reports failure
 // instead of failing silently.
 import { useCallback, useMemo, useRef, useState } from 'react';
-import { foldGambleTactics, mergeSettings, saveEntryPatch } from '../lib/journal.js';
+import { foldGambleTactics, mergeSettings, pruneDanglingTags, saveEntryPatch } from '../lib/journal.js';
 
 export const JOURNAL_KEY = 'trade-journal';
 export const SETTINGS_KEY = 'journal-settings';
@@ -24,6 +24,12 @@ export function useJournalStore() {
   // One-time tidy on load (e.g. a hand-made "1M Gamble" folds into Gamble).
   const [initial] = useState(() => {
     const r = foldGambleTactics(read(SETTINGS_KEY, null), read(JOURNAL_KEY, {}));
+    // Only when saved choices exist: with none (or unreadable ones) every
+    // custom tag would look deleted.
+    if (r.settings && r.settings.lists && r.settings.lists.setups) {
+      const pruned = pruneDanglingTags(mergeSettings(r.settings), r.journal);
+      if (pruned.changed) { r.journal = pruned.journal; r.changed = true; }
+    }
     if (r.changed) {
       try {
         localStorage.setItem(SETTINGS_KEY, JSON.stringify(r.settings));
@@ -59,11 +65,18 @@ export function useJournalStore() {
   }, [write]);
 
   // fn receives the full merged settings and returns the next settings.
+  // If a choice was deleted, every trade tagged with it drops that tag too.
   const updateSettings = useCallback((fn) => {
     const next = fn(mergeSettings(ref.current.rawSettings));
     ref.current.rawSettings = next;
     setRawSettings(next);
     write(SETTINGS_KEY, next);
+    const pruned = pruneDanglingTags(mergeSettings(next), ref.current.journal);
+    if (pruned.changed) {
+      ref.current.journal = pruned.journal;
+      setJournal(pruned.journal);
+      write(JOURNAL_KEY, pruned.journal);
+    }
   }, [write]);
 
   const setDayNote = useCallback((date, text) => {

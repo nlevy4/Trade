@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest';
 import { computeRealized, parseRobinhoodImport, mergeImportedTrades } from '../src/lib/trades.js';
 import {
   buildJournalTrades, linkEntries, saveEntryPatch, tradeStatus, riskOf, canMarkReviewed,
-  mergeSettings, comboSetup, findItem, statsBy, itemLabel, holdTypeOf, isDayTrade, tradeStyleOf, tacticFor, foldGambleTactics,
+  mergeSettings, comboSetup, findItem, statsBy, itemLabel, holdTypeOf, isDayTrade, tradeStyleOf, tacticFor, foldGambleTactics, pruneDanglingTags,
 } from '../src/lib/journal.js';
 
 const TODAY = '2026-12-12';
@@ -191,7 +191,7 @@ describe('choice list upgrade (v2)', () => {
     expect(labels(s, 'levels').filter((l) => l.startsWith('Daily'))).toEqual(['Daily 9 EMA', 'Daily 21 EMA', 'Daily 50 EMA', 'Daily 200 EMA']);
     expect(labels(s, 'levels').some((l) => /AVWAP|SMA/.test(l))).toBe(false);
     expect(labels(s, 'tactics')).toContain('5M TTF');
-    expect(s.lists.setups.find((x) => x.label === 'Day trade scalp').type).toBe('daytrade');
+    expect(s.lists.setups.some((x) => x.label === 'Day trade scalp')).toBe(false);
   });
   it('upgrades saved v1 lists once, keeping the user’s own items', () => {
     const v1 = mergeSettings(null);
@@ -204,7 +204,7 @@ describe('choice list upgrade (v2)', () => {
       tactics: v1.lists.tactics.filter((t) => t.label !== 'TTF'),
       setups: v1.lists.setups.filter((t) => t.label !== 'Day trade scalp') };
     const up = mergeSettings(v1);
-    expect(up.version).toBe(7);
+    expect(up.version).toBe(8);
     expect(up.lists.setups.filter((x) => /^Overextension (reversal|short)$/.test(x.label)).map((x) => x.type)).toEqual(['combo', 'combo']);
     const l = labels(up, 'levels');
     expect(l).toEqual(expect.arrayContaining(['Daily 50 EMA', 'Daily 200 EMA', 'Other My level', 'Other 8 EMA ATR extension']));
@@ -247,7 +247,7 @@ describe('day trade vs swing review', () => {
       tac('15M', 'Pivot'), tac('Other', 'VWAP Bounce'),
     ] } };
     const up = mergeSettings(v3);
-    expect(up.version).toBe(7);
+    expect(up.version).toBe(8);
     expect(up.lists.tactics.filter((x) => tacticFor(x, 'day'))).toHaveLength(13);
     expect(up.lists.tactics.find((x) => x.label === 'Gamble')).toMatchObject({ group: 'Other', scope: 'day' });
     expect(up.lists.tactics.filter((x) => x.group === '5M').map((x) => x.label)).toEqual(
@@ -258,6 +258,37 @@ describe('day trade vs swing review', () => {
     // already v5: a tactic the user renames back stays renamed
     const back = { ...up, lists: { ...up.lists, tactics: up.lists.tactics.map((x) => (x.id === 'tactics:1m:vwap-bounce' ? { ...x, label: 'VWAP Bounce' } : x)) } };
     expect(mergeSettings(back).lists.tactics.find((x) => x.id === 'tactics:1m:vwap-bounce').label).toBe('VWAP Bounce');
+  });
+});
+
+describe('day trade setup tab removed (v8)', () => {
+  it('hides saved day-trade setups instead of deleting them', () => {
+    const v7 = mergeSettings(null);
+    v7.version = 7;
+    v7.lists = { ...v7.lists, setups: [...v7.lists.setups, { id: 'setups:day-trade-scalp', label: 'Day trade scalp', type: 'daytrade', hidden: false }] };
+    const up = mergeSettings(v7);
+    expect(up.lists.setups.find((x) => x.id === 'setups:day-trade-scalp')).toMatchObject({ type: 'pattern', hidden: true });
+    expect(findItem(up, 'setups', 'setups:day-trade-scalp').label).toBe('Day trade scalp');
+  });
+});
+
+describe('deleted choices', () => {
+  it('prunes tags that point at deleted choices, keeps hidden ones, and Stats has no (deleted) row', () => {
+    const st = mergeSettings(null);
+    const hidden = { id: 'setups:old', label: 'Old one', type: 'pattern', hidden: true };
+    const settings = { ...st, lists: { ...st.lists, setups: [...st.lists.setups, hidden] } };
+    const journal = {
+      a: { setups: ['setups:daily-os-dup', 'setups:pennant-or-flag-breakout'], entryTactic: 'tactics:gone', grade: 'B' },
+      b: { setups: ['setups:old'], entryTactic: 'tactics:5m:orb' },
+    };
+    const r = pruneDanglingTags(settings, journal);
+    expect(r.changed).toBe(true);
+    expect(r.journal.a).toEqual({ setups: ['setups:pennant-or-flag-breakout'], entryTactic: null, grade: 'B' });
+    expect(r.journal.b).toBe(journal.b);
+    expect(pruneDanglingTags(settings, r.journal).changed).toBe(false);
+    const [t] = build([T('2026-11-02', 'CRM', 'buy', 10, 100), T('2026-11-04', 'CRM', 'sell', 10, 99)]);
+    const table = statsBy([{ trade: t, entry: journal.a }], 'setups', settings);
+    expect(table.map((x) => x.label)).toEqual(['Pennant or flag breakout']);
   });
 });
 
@@ -335,7 +366,7 @@ describe('review status, risk and R', () => {
 describe('choices and stats', () => {
   it('fills missing lists with defaults and builds combo setups', () => {
     const s = mergeSettings(null);
-    expect(s.lists.setups.map((i) => i.label)).toEqual(['Pennant or flag breakout', 'Overextension reversal', 'Overextension short', 'Day trade scalp', 'No setup']);
+    expect(s.lists.setups.map((i) => i.label)).toEqual(['Pennant or flag breakout', 'Overextension reversal', 'Overextension short', 'No setup']);
     const bounce = findItem(s, 'actions', 'actions:bounce');
     const ema9 = s.lists.levels.find((l) => l.label === '9 EMA');
     expect(comboSetup(bounce, ema9).label).toBe('9 EMA bounce');

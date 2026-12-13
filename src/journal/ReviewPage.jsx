@@ -148,8 +148,8 @@ function SetupPicker({ settings, values = [], onChange, onAddItem, onEditSetups,
       <div style={chipRow}>
         {shown.map((s) => <SetupChip key={s.id} item={s} active={values.includes(s.id)} onToggle={() => toggle(s.id)} onDelete={s.type === 'none' ? null : onDeleteSetup} />)}
         {!shown.length && <span style={{ fontSize: 12, color: COLORS.dim }}>{q ? 'No setups match.' : 'None saved yet.'}</span>}
-        {(q || type === 'pattern' || type === 'catalyst' || type === 'daytrade') && (
-          <AddNew label="+ New setup" groups={['Pattern', 'Catalyst', 'Day trade']}
+        {(q || type === 'pattern' || type === 'catalyst') && (
+          <AddNew label="+ New setup" groups={['Pattern', 'Catalyst']}
             onAdd={(label, group) => {
               // Same name already saved: pick that one instead of adding a copy.
               const existing = setups.find((s) => s.label.trim().toLowerCase() === label.trim().toLowerCase());
