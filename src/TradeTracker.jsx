@@ -1919,7 +1919,7 @@ export default function TradeTracker() {
                                 title={jRow.status === 'to_review' ? 'Open in Journal (not reviewed yet)' : `Open in Journal (${jRow.status === 'reviewed' ? 'reviewed' : jRow.status})`}
                                 style={{ background: 'none', border: `1px solid ${jRow.status === 'to_review' ? COLORS.amber : COLORS.border}`, borderRadius: 5, cursor: 'pointer', padding: '2px 6px', color: jRow.status === 'to_review' ? COLORS.amber : jRow.status === 'reviewed' ? COLORS.green : COLORS.dim, display: 'flex', alignItems: 'center', gap: 4, fontSize: 10.5, fontWeight: 600 }}>
                                 <BookOpen size={11} />
-                                {jRow.status === 'reviewed' ? (jRow.entry?.grade || '✓') : 'Journal'}
+                                {jRow.status === 'reviewed' ? (jRow.entry?.grade || '✓') : jRow.status === 'skipped' ? 'Skipped' : 'Journal'}
                               </button>
                             )}
                             {(!jRow || hasNote) && (
