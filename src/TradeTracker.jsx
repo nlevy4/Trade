@@ -1,5 +1,5 @@
-import { useState, useEffect, useMemo, useCallback, useRef, useLayoutEffect } from "react";
-import { TrendingUp, TrendingDown, ChevronLeft, ChevronRight, AlertCircle, Activity, Pencil, Trash2, SquarePen, Download, Copy, ListX } from "lucide-react";
+import { useState, useEffect, useMemo, useCallback, useRef } from "react";
+import { TrendingUp, TrendingDown, ChevronLeft, ChevronRight, AlertCircle, Activity, Pencil, Trash2, SquarePen, Download, Copy, ListX, DatabaseBackup, BookOpen } from "lucide-react";
 import { parseOptionSymbol, computeRealized, legRemovals, applyRemovals, parseRobinhoodImport, mergeImportedTrades } from "./lib/trades.js";
 import {
   buildBackup, parseBackup, applyBackup, summarizeData, readBackupMeta,
@@ -295,7 +295,6 @@ export default function TradeTracker() {
   const navigate = useCallback((next) => { setView(next); window.scrollTo?.(0, 0); }, []);
   const [year, setYear] = useState(new Date().getFullYear());
   const [month, setMonth] = useState(new Date().getMonth());
-  const calendarRef = useRef(null);
   const [calHeight, setCalHeight] = useState(null);
 
   useEffect(() => {
@@ -954,6 +953,28 @@ export default function TradeTracker() {
       return { trade, entryId: link ? link.entryId : null, entry, status: tradeStatus(trade, entry, journalStore.settings) };
     });
   }, [journalTrades, journalStore.journal, journalStore.settings]);
+  // Dashboard trade row → journal row. Robinhood rows are found by the raw
+  // transaction that opened the lot (legs[1]); Schwab rows by their fields.
+  const journalRowById = useMemo(() => new Map(journalRows.map((r) => [r.trade.id, r])), [journalRows]);
+  const journalIndex = useMemo(() => {
+    const m = new Map();
+    for (const t of journalTrades) {
+      if (t.source === 'schwab') {
+        const f = t.fills[0];
+        m.set(`sw:${t.symbol}|${t.openDate}|${t.closeDate || ''}|${f ? f.price : ''}`, t.id);
+      } else {
+        for (const f of t.fills) if ((f.kind === 'open' || f.kind === 'add') && f.idx != null) m.set(`rh:${f.idx}`, t.id);
+      }
+    }
+    return m;
+  }, [journalTrades]);
+  const journalRowFor = useCallback((t) => {
+    const id = activeAccount === 'schwab'
+      ? journalIndex.get(`sw:${t.symbol}|${t.openDate}|${t.closeDate || ''}|${t.buyPrice}`)
+      : t.legs && t.legs[1] ? journalIndex.get(`rh:${t.legs[1].idx}`) : undefined;
+    const row = id && journalRowById.get(id);
+    return row && row.status !== 'old' ? row : null;
+  }, [activeAccount, journalIndex, journalRowById]);
   const journalAccounts = useMemo(() => [...new Set(journalTrades.map((t) => journalAccountName(t.account)))].sort(), [journalTrades]);
   const toReviewCount = useMemo(() => journalRows.filter((r) => r.status === 'to_review').length, [journalRows]);
 
@@ -1228,9 +1249,8 @@ export default function TradeTracker() {
   // Backup reminder: shown once anything is stored (either broker) and there's
   // been no export in REMIND_AFTER_DAYS days, unless snoozed.
   const onDash = view.name === 'dashboard';
-  const reminder = backupReminder(backupMeta, {
-    hasData: loaded && (trades.length > 0 || schwabRealized.length > 0 || schwabOpen.length > 0),
-  });
+  const hasAnyData = loaded && (trades.length > 0 || schwabRealized.length > 0 || schwabOpen.length > 0);
+  const reminder = { ...backupReminder(backupMeta, { hasData: hasAnyData }), hasAny: hasAnyData };
 
   const exportCsv = useCallback(() => {
     const header = ['Symbol', 'Type', 'Side', 'Qty', 'Buy Price', 'Sell Price', 'Open Date', 'Close Date', 'P&L', 'Account'];
@@ -1250,15 +1270,20 @@ export default function TradeTracker() {
     URL.revokeObjectURL(url);
   }, [realized, activeAccount]);
 
-  useLayoutEffect(() => {
-    const el = calendarRef.current;
+  // The trade list beside the calendar matches its height. Measured through a
+  // callback ref so it also works when the calendar first appears (after the
+  // data loads, or coming back from the Journal) — not only on month changes.
+  const calObserver = useRef(null);
+  const calendarRef = useCallback((el) => {
+    if (calObserver.current) { calObserver.current.disconnect(); calObserver.current = null; }
     if (!el) return;
-    const update = () => setCalHeight(el.offsetHeight);
+    const update = () => setCalHeight(el.offsetHeight || null);
     update();
-    const ro = new ResizeObserver(update);
-    ro.observe(el);
-    return () => ro.disconnect();
-  }, [year, month, dayPnl]);
+    if (typeof ResizeObserver !== 'undefined') {
+      calObserver.current = new ResizeObserver(update);
+      calObserver.current.observe(el);
+    }
+  }, []);
 
   return (
     <div style={{ background: COLORS.bg, color: COLORS.text, fontFamily: SANS, minHeight: 600, padding: 24, borderRadius: 12 }}>
@@ -1284,10 +1309,21 @@ export default function TradeTracker() {
             ))}
           </div>}
 
-          <button onClick={() => setShowBackup(true)}
-            style={{ background: 'none', color: COLORS.muted, border: `1px solid ${COLORS.border}`, borderRadius: 6, padding: '8px 16px', fontSize: 13, fontWeight: 600, cursor: 'pointer' }}>
-            Backup
-          </button>
+          {(() => {
+            const overdue = reminder.daysSince === null || reminder.daysSince >= 7;
+            const c = overdue && reminder.hasAny ? COLORS.amber : COLORS.green;
+            const when = reminder.daysSince === null ? 'never backed up' : reminder.daysSince === 0 ? 'backed up today' : `backed up ${reminder.daysSince}d ago`;
+            return (
+              <button onClick={() => setShowBackup(true)} title="Download a backup file of all your data, or restore one"
+                style={{ display: 'flex', alignItems: 'center', gap: 8, background: 'none', color: COLORS.text, border: `1px solid ${c}`, borderRadius: 6, padding: '5px 12px', cursor: 'pointer', textAlign: 'left' }}>
+                <DatabaseBackup size={15} color={c} />
+                <span style={{ display: 'flex', flexDirection: 'column', lineHeight: 1.15 }}>
+                  <span style={{ fontSize: 12.5, fontWeight: 700 }}>Backup &amp; Restore</span>
+                  <span style={{ fontSize: 10, color: c, fontFamily: MONO }}>{when}</span>
+                </span>
+              </button>
+            );
+          })()}
           {onDash && hasData && (
             <button onClick={exportCsv} title="Export realized trades as CSV"
               style={{ display: 'flex', alignItems: 'center', gap: 6, background: 'none', color: COLORS.muted, border: `1px solid ${COLORS.border}`, borderRadius: 6, padding: '8px 16px', fontSize: 13, fontWeight: 600, cursor: 'pointer' }}>
@@ -1847,6 +1883,10 @@ export default function TradeTracker() {
                     const nk = noteKey(t);
                     const hasNote = !!activeTradeNotes[nk];
                     const isEditing = editingNoteKey === nk;
+                    // Journaled trades (from the journal start date on) take their notes in the
+                    // Journal; older trades keep the note box here. A note already written here
+                    // stays visible and editable either way.
+                    const jRow = journalRowFor(t);
                     const canEditTrade = activeAccount === 'schwab' || !!simpleTradeLegs(t);
                     return (
                       <div key={i} style={{ borderBottom: `1px solid ${COLORS.border}`, paddingBottom: 8 }}>
@@ -1867,11 +1907,21 @@ export default function TradeTracker() {
                                 <Copy size={12} />
                               </button>
                             )}
-                            <button onClick={() => setEditingNoteKey(isEditing ? null : nk)}
-                              style={{ background: 'none', border: 'none', cursor: 'pointer', padding: 4, position: 'relative', color: hasNote ? COLORS.amber : COLORS.dim, display: 'flex', alignItems: 'center' }}>
-                              <Pencil size={12} />
-                              {hasNote && !isEditing && <span style={{ position: 'absolute', top: 2, right: 2, width: 4, height: 4, borderRadius: '50%', background: COLORS.amber }} />}
-                            </button>
+                            {jRow && (
+                              <button onClick={() => navigate({ name: 'review', tradeId: jRow.trade.id, queue: [jRow.trade.id], from: 'dashboard' })}
+                                title={jRow.status === 'to_review' ? 'Open in Journal (not reviewed yet)' : `Open in Journal (${jRow.status === 'reviewed' ? 'reviewed' : jRow.status})`}
+                                style={{ background: 'none', border: `1px solid ${jRow.status === 'to_review' ? COLORS.amber : COLORS.border}`, borderRadius: 5, cursor: 'pointer', padding: '2px 6px', color: jRow.status === 'to_review' ? COLORS.amber : jRow.status === 'reviewed' ? COLORS.green : COLORS.dim, display: 'flex', alignItems: 'center', gap: 4, fontSize: 10.5, fontWeight: 600 }}>
+                                <BookOpen size={11} />
+                                {jRow.status === 'reviewed' ? (jRow.entry?.grade || '✓') : 'Journal'}
+                              </button>
+                            )}
+                            {(!jRow || hasNote) && (
+                              <button onClick={() => setEditingNoteKey(isEditing ? null : nk)} title={jRow ? 'Old dashboard note (new notes go in the Journal)' : 'Trade note'}
+                                style={{ background: 'none', border: 'none', cursor: 'pointer', padding: 4, position: 'relative', color: hasNote ? COLORS.amber : COLORS.dim, display: 'flex', alignItems: 'center' }}>
+                                <Pencil size={12} />
+                                {hasNote && !isEditing && <span style={{ position: 'absolute', top: 2, right: 2, width: 4, height: 4, borderRadius: '50%', background: COLORS.amber }} />}
+                              </button>
+                            )}
                             {canEditTrade && (
                               <button onClick={() => setEditingTrade(t)} title="Edit this trade"
                                 style={{ background: 'none', border: 'none', cursor: 'pointer', padding: 4, color: COLORS.dim, display: 'flex', alignItems: 'center' }}>

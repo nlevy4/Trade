@@ -20,7 +20,8 @@ export function filterRows(rows, f) {
   const open = rows.filter((r) => r.trade.status === 'open' && acct(r))
     .sort((a, b) => (a.trade.openDate < b.trade.openDate ? 1 : -1));
   const closed = rows.filter((r) => {
-    if (r.trade.status !== 'closed' || !acct(r)) return false;
+    // Trades before the journal start date aren't journaled; they stay on the Dashboard only.
+    if (r.trade.status !== 'closed' || r.status === 'old' || !acct(r)) return false;
     if (f.status !== 'all' && r.status !== f.status) return false;
     if (f.from && r.trade.closeDate < f.from) return false;
     if (f.to && r.trade.closeDate > f.to) return false;
@@ -227,7 +228,7 @@ export default function JournalList({ rows, settings, store, accounts, filters, 
         <div style={{ fontSize: 18, fontWeight: 700 }}>Journal</div>
         <div style={{ fontSize: 12, color: COLORS.dim }}>
           <span style={{ color: COLORS.amber }}>{counts.to_review} to review</span> · {counts.reviewed} reviewed · {counts.skipped} skipped
-          {settings.skipBefore && <> · {counts.old} old (closed before {settings.skipBefore}, not in the review queue)</>}
+          {settings.skipBefore && <> · journaling trades closed from {settings.skipBefore}</>}
         </div>
         <div style={{ marginLeft: 'auto' }}><Btn onClick={onEditChoices}>Edit choices</Btn></div>
       </div>
@@ -249,7 +250,6 @@ export default function JournalList({ rows, settings, store, accounts, filters, 
           <option value="to_review">To review</option>
           <option value="reviewed">Reviewed</option>
           <option value="skipped">Skipped</option>
-          {settings.skipBefore && <option value="old">Old (before {settings.skipBefore})</option>}
         </select>
         <select value={filters.account} onChange={(e) => set({ account: e.target.value })} style={sel} aria-label="Account">
           <option value="all">All accounts</option>

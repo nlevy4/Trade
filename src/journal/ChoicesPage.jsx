@@ -79,16 +79,16 @@ export default function ChoicesPage({ settings, store, accounts, usage, focus, o
 
       <div id="choices-settings" style={{ ...panel, padding: 14, marginBottom: 14 }}>
         <div style={{ fontSize: 13.5, fontWeight: 700, marginBottom: 12 }}>Settings</div>
-        <div style={{ ...sectionLabel, fontSize: 10.5, marginBottom: 6 }}>Review queue</div>
+        <div style={{ ...sectionLabel, fontSize: 10.5, marginBottom: 6 }}>Journal start date</div>
         <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', fontSize: 12.5, marginBottom: 6 }}>
-          <span style={{ color: COLORS.muted }}>Skip trades closed before</span>
+          <span style={{ color: COLORS.muted }}>Journal trades closed from</span>
           <input type="date" value={cutoff} onChange={(e) => setCutoff(e.target.value)} style={sel} />
           <Btn small primary disabled={cutoff === (settings.skipBefore || '')}
             onClick={() => store.updateSettings((s) => ({ ...s, skipBefore: cutoff || null }))}>Save</Btn>
-          {settings.skipBefore && <Btn small onClick={() => { setCutoff(''); store.updateSettings((s) => ({ ...s, skipBefore: null })); }}>Remove cutoff</Btn>}
+          {settings.skipBefore && <Btn small onClick={() => { setCutoff(''); store.updateSettings((s) => ({ ...s, skipBefore: null })); }}>Remove date</Btn>}
         </div>
         <div style={{ fontSize: 11.5, color: COLORS.dim, marginBottom: 16 }}>
-          Older trades show as “Skipped” without touching their entries. Anything you’ve reviewed by hand keeps its status.
+          Trades closed before this date are left out of the Journal and Stats (they’re still on the Dashboard). Nothing is deleted. Remove the date to bring them back.
         </div>
 
         <div style={{ ...sectionLabel, fontSize: 10.5, marginBottom: 6 }}>Account sizes</div>

@@ -12,7 +12,7 @@ export default function StatsPage({ rows, settings, accounts }) {
   const [to, setTo] = useState('');
   const [style, setStyle] = useState('all');
 
-  const scoped = useMemo(() => rows.filter((r) => r.trade.status === 'closed'
+  const scoped = useMemo(() => rows.filter((r) => r.trade.status === 'closed' && r.status !== 'old'
     && (account === 'all' || accountName(r.trade.account) === account)
     && (!from || r.trade.closeDate >= from) && (!to || r.trade.closeDate <= to)
     && (style === 'all' || (style === 'day') === isDayTrade(r.trade))), [rows, account, from, to, style]);
