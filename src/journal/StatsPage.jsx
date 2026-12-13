@@ -10,12 +10,14 @@ export default function StatsPage({ rows, settings, accounts }) {
   const [account, setAccount] = useState('all');
   const [from, setFrom] = useState('');
   const [to, setTo] = useState('');
-  const [style, setStyle] = useState('all');
+  // Day trades or swing trades (no combined view); last pick is remembered.
+  const [style, setStyleState] = useState(() => { try { return localStorage.getItem('stats-trade-type') === 'day' ? 'day' : 'swing'; } catch (_) { return 'swing'; } });
+  const setStyle = (v) => { setStyleState(v); try { localStorage.setItem('stats-trade-type', v); } catch (_) { /* view preference only */ } };
 
   const scoped = useMemo(() => rows.filter((r) => r.trade.status === 'closed' && r.status !== 'old'
     && (account === 'all' || accountName(r.trade.account) === account)
     && (!from || r.trade.closeDate >= from) && (!to || r.trade.closeDate <= to)
-    && (style === 'all' || (style === 'day') === (tradeStyleOf(r.trade, r.entry) === 'day'))), [rows, account, from, to, style]);
+    && (style === 'day') === (tradeStyleOf(r.trade, r.entry) === 'day')), [rows, account, from, to, style]);
   // Day trades are reviewed by entry tactic only, so no Setup breakdown there.
   const dims = style === 'day' ? STAT_DIMENSIONS.filter((d) => d.id !== 'setups') : STAT_DIMENSIONS;
   const dim = dims.some((d) => d.id === pickedDim) ? pickedDim : 'entryTactic';
@@ -41,7 +43,6 @@ export default function StatsPage({ rows, settings, accounts }) {
           {accounts.map((a) => <option key={a} value={a}>{a}</option>)}
         </select>
         <select value={style} onChange={(e) => setStyle(e.target.value)} style={sel} aria-label="Trade type">
-          <option value="all">Day + swing</option>
           <option value="day">Day trades</option>
           <option value="swing">Swing trades</option>
         </select>
@@ -49,7 +50,7 @@ export default function StatsPage({ rows, settings, accounts }) {
         <input type="date" value={from} onChange={(e) => setFrom(e.target.value)} style={sel} aria-label="From" />
         <span style={{ fontSize: 11.5, color: COLORS.dim }}>to</span>
         <input type="date" value={to} onChange={(e) => setTo(e.target.value)} style={sel} aria-label="To" />
-        {(account !== 'all' || from || to || style !== 'all') && <Btn small onClick={() => { setAccount('all'); setFrom(''); setTo(''); setStyle('all'); }}>Clear</Btn>}
+        {(account !== 'all' || from || to) && <Btn small onClick={() => { setAccount('all'); setFrom(''); setTo(''); }}>Clear</Btn>}
       </div>
 
       <div style={{ ...panel, overflowX: 'auto' }}>
