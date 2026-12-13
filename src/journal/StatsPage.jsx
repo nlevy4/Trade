@@ -6,7 +6,7 @@ import { STAT_DIMENSIONS, statsBy, tradeStyleOf } from '../lib/journal.js';
 import { Btn, accountName, inputStyle, money, panel, pnlColor, rMult } from './ui.jsx';
 
 export default function StatsPage({ rows, settings, accounts }) {
-  const [dim, setDim] = useState('setups');
+  const [pickedDim, setDim] = useState('setups');
   const [account, setAccount] = useState('all');
   const [from, setFrom] = useState('');
   const [to, setTo] = useState('');
@@ -16,6 +16,9 @@ export default function StatsPage({ rows, settings, accounts }) {
     && (account === 'all' || accountName(r.trade.account) === account)
     && (!from || r.trade.closeDate >= from) && (!to || r.trade.closeDate <= to)
     && (style === 'all' || (style === 'day') === (tradeStyleOf(r.trade, r.entry) === 'day'))), [rows, account, from, to, style]);
+  // Day trades are reviewed by entry tactic only, so no Setup breakdown there.
+  const dims = style === 'day' ? STAT_DIMENSIONS.filter((d) => d.id !== 'setups') : STAT_DIMENSIONS;
+  const dim = dims.some((d) => d.id === pickedDim) ? pickedDim : 'entryTactic';
   const table = useMemo(() => statsBy(scoped, dim, settings), [scoped, dim, settings]);
   const tagged = scoped.filter((r) => r.entry).length;
   const reviewed = scoped.filter((r) => r.status === 'reviewed').length;
@@ -31,7 +34,7 @@ export default function StatsPage({ rows, settings, accounts }) {
         <div style={{ fontSize: 12, color: COLORS.dim }}>{scoped.length} closed trades · {tagged} with journal entries · {reviewed} reviewed</div>
       </div>
       <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center', marginBottom: 14 }}>
-        {STAT_DIMENSIONS.map((d) => <Btn key={d.id} small primary={dim === d.id} onClick={() => setDim(d.id)}>{d.label}</Btn>)}
+        {dims.map((d) => <Btn key={d.id} small primary={dim === d.id} onClick={() => setDim(d.id)}>{d.label}</Btn>)}
         <span style={{ width: 10 }} />
         <select value={account} onChange={(e) => setAccount(e.target.value)} style={sel} aria-label="Account">
           <option value="all">All accounts</option>
