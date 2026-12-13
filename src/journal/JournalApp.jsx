@@ -2,14 +2,14 @@
 // survive a trip to a review page and back.
 import { useMemo, useState } from 'react';
 import { COLORS } from '../theme.js';
-import JournalList, { EMPTY_FILTERS } from './JournalList.jsx';
+import JournalList, { DEFAULT_FILTERS } from './JournalList.jsx';
 import ReviewPage from './ReviewPage.jsx';
 import ChoicesPage from './ChoicesPage.jsx';
 import StatsPage from './StatsPage.jsx';
 import { Btn, panel } from './ui.jsx';
 
 export default function JournalApp({ view, navigate, rows, store, accounts }) {
-  const [filters, setFilters] = useState(EMPTY_FILTERS);
+  const [filters, setFilters] = useState(DEFAULT_FILTERS);
   const settings = store.settings;
   const byId = useMemo(() => new Map(rows.map((r) => [r.trade.id, r])), [rows]);
 

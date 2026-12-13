@@ -11,6 +11,8 @@ import {
 
 const DAYS_PER_PAGE = 14;
 export const EMPTY_FILTERS = { status: 'all', account: 'all', from: '', to: '', setup: 'all', mistake: 'all' };
+// The Journal opens on the review queue.
+export const DEFAULT_FILTERS = { ...EMPTY_FILTERS, status: 'to_review' };
 const GRID = 'minmax(150px,1.5fr) minmax(110px,1.5fr) minmax(70px,0.9fr) 112px 58px 62px 104px';
 
 // Applies the list filters. Returns { open, closed } rows; closed is sorted
@@ -219,7 +221,7 @@ export default function JournalList({ rows, settings, store, accounts, filters, 
   }, [open]);
   const openIds = useMemo(() => openGroups.flatMap((g) => g.rows.map((r) => r.trade.id)), [openGroups]);
   const set = (patch) => { setFilters({ ...filters, ...patch }); setDaysShown(DAYS_PER_PAGE); };
-  const filtered = JSON.stringify(filters) !== JSON.stringify(EMPTY_FILTERS);
+  const filtered = JSON.stringify(filters) !== JSON.stringify(DEFAULT_FILTERS);
   const visibleSetups = settings.lists.setups;
   const sel = { ...inputStyle, padding: '4px 6px', fontSize: 12 };
 
@@ -268,7 +270,7 @@ export default function JournalList({ rows, settings, store, accounts, filters, 
           <option value="all">Any mistake</option>
           {settings.lists.mistakes.map((m) => <option key={m.id} value={m.id}>{m.label}{m.hidden ? ' (hidden)' : ''}</option>)}
         </select>
-        {filtered && <Btn small onClick={() => set(EMPTY_FILTERS)}>Clear filters</Btn>}
+        {filtered && <Btn small onClick={() => set(DEFAULT_FILTERS)}>Reset filters</Btn>}
       </div>
 
       {open.length > 0 && (
@@ -279,7 +281,9 @@ export default function JournalList({ rows, settings, store, accounts, filters, 
 
       {days.length === 0 ? (
         <div style={{ ...panel, padding: 30, textAlign: 'center', color: COLORS.dim, fontSize: 13 }}>
-          {rows.length ? 'No closed trades match these filters.' : 'No trades yet — import trades on the Dashboard first.'}
+          {!rows.length ? 'No trades yet — import trades on the Dashboard first.'
+            : filters.status === 'to_review' && JSON.stringify({ ...filters, status: 'all' }) === JSON.stringify(EMPTY_FILTERS) ? 'All caught up — nothing to review. Pick “All statuses” to see reviewed trades.'
+            : 'No closed trades match these filters.'}
         </div>
       ) : (
         <>
