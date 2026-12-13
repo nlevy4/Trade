@@ -4,7 +4,7 @@ import { useMemo, useState } from 'react';
 import { AlertCircle, ChevronLeft, ChevronRight } from 'lucide-react';
 import { COLORS, MONO } from '../theme.js';
 import {
-  HOLD_TYPES, SETUP_TYPES, LIST_META, canMarkReviewed, comboSetup, findItem, itemLabel, newItem, holdTypeOf, riskOf,
+  HOLD_TYPES, SETUP_TYPES, TRADE_STYLES, tacticFor, tradeStyleOf, LIST_META, canMarkReviewed, comboSetup, findItem, itemLabel, newItem, holdTypeOf, riskOf,
 } from '../lib/journal.js';
 import {
   AddNew, Btn, Chip, DraftText, HoldPicker, HoldTag, StatusBadge, accountName, fmtShort, holdLabel, inputStyle, money, panel,
@@ -141,10 +141,12 @@ function SetupPicker({ settings, values = [], onChange, onAddItem, onEditSetups 
   );
 }
 
-function TacticPicker({ settings, value, onPick, onAddItem }) {
+// style 'day' shows the day-trade tactics (1M / 5M); 'swing' the rest.
+function TacticPicker({ settings, value, onPick, onAddItem, style = 'swing' }) {
   const [query, setQuery] = useState('');
   const q = query.trim().toLowerCase();
-  const all = visible(settings.lists.tactics).filter((t) => !q || itemLabel('tactics', t).toLowerCase().includes(q));
+  const groups = style === 'day' ? ['1M', '5M'] : LIST_META.tactics.groups;
+  const all = visible(settings.lists.tactics).filter((t) => tacticFor(t, style) && (!q || itemLabel('tactics', t).toLowerCase().includes(q)));
   const current = value ? findItem(settings, 'tactics', value) : null;
   return (
     <div>
@@ -153,7 +155,7 @@ function TacticPicker({ settings, value, onPick, onAddItem }) {
           style={{ ...inputStyle, padding: '3px 8px', fontSize: 12, width: 170 }} />
         {current && <span style={{ fontSize: 12, color: COLORS.muted }}>Picked: <b style={{ color: COLORS.text }}>{itemLabel('tactics', current)}</b></span>}
       </div>
-      {LIST_META.tactics.groups.map((g) => {
+      {groups.map((g) => {
         const ts = all.filter((t) => t.group === g);
         if (!ts.length) return null;
         return (
@@ -166,8 +168,8 @@ function TacticPicker({ settings, value, onPick, onAddItem }) {
         );
       })}
       <div style={{ marginTop: 6 }}>
-        <AddNew label="+ New tactic" groups={LIST_META.tactics.groups}
-          onAdd={(label, group) => onAddItem('tactics', newItem('tactics', label, { group }), true)} />
+        <AddNew label="+ New tactic" groups={groups}
+          onAdd={(label, group) => onAddItem('tactics', newItem('tactics', label, style === 'day' ? { group, scope: 'day' } : { group }), true)} />
       </div>
     </div>
   );
@@ -190,7 +192,9 @@ export default function ReviewPage({ row, index, total, onPrev, onNext, onBack, 
   const accountSize = store.accountSizes[accountName(trade.account)];
   const risk = riskOf(trade, e, accountSize);
   const isOpen = trade.status === 'open';
-  const reviewable = canMarkReviewed(e);
+  const style = tradeStyleOf(trade, e);
+  const isDay = style === 'day';
+  const reviewable = canMarkReviewed(e, trade);
 
   // Adds a new choice to a list; when select is set the caller's field is
   // updated by the picker's own onPick (single) — here we just store it.
@@ -266,6 +270,11 @@ export default function ReviewPage({ row, index, total, onPrev, onNext, onBack, 
       </div>
 
       <Section n="1" title="Context">
+        <Field label="Trade type" hint={e.tradeStyle ? null : isDay ? 'same-day trade' : 'held overnight'}>
+          <div style={chipRow}>
+            {TRADE_STYLES.map((s) => <Chip key={s.id} active={style === s.id} onClick={() => style !== s.id && save({ tradeStyle: s.id })}>{s.label}</Chip>)}
+          </div>
+        </Field>
         <Field label="Market">
           <SinglePick list="market" settings={settings} value={e.market} onPick={(v) => save({ market: v })} onAddItem={addItem} />
         </Field>
@@ -274,13 +283,23 @@ export default function ReviewPage({ row, index, total, onPrev, onNext, onBack, 
         </Field>
       </Section>
 
+      {isDay ? (
+      <Section n="2" title="Entry">
+        <Field label="Entry tactic">
+          <TacticPicker key="day" style="day" settings={settings} value={e.entryTactic} onPick={(v) => save({ entryTactic: v })} onAddItem={addItem} />
+        </Field>
+        <Field label="Entry note">
+          <DraftText value={e.entryNote} onSave={(v) => save({ entryNote: v })} placeholder="What did you see? Why this entry?" />
+        </Field>
+      </Section>
+      ) : (
       <Section n="2" title="Setup">
         <Field label="Setup" hint="pick one or more">
           <SetupPicker settings={settings} values={e.setups || []} onChange={(v) => save({ setups: v })} onAddItem={addItem}
             onEditSetups={() => onEditChoices('setups')} />
         </Field>
         <Field label="Entry tactic">
-          <TacticPicker settings={settings} value={e.entryTactic} onPick={(v) => save({ entryTactic: v })} onAddItem={addItem} />
+          <TacticPicker key="swing" style="swing" settings={settings} value={e.entryTactic} onPick={(v) => save({ entryTactic: v })} onAddItem={addItem} />
         </Field>
         <Field label="Order plan">
           <div style={{ display: 'flex', gap: 14, flexWrap: 'wrap', alignItems: 'flex-end' }}>
@@ -315,6 +334,7 @@ export default function ReviewPage({ row, index, total, onPrev, onNext, onBack, 
           <DraftText value={e.entryNote} onSave={(v) => save({ entryNote: v })} placeholder="Why did you take it? What was the plan?" />
         </Field>
       </Section>
+      )}
 
       <Section n="3" title="Execution">
         <Field label="Grade">
@@ -341,12 +361,12 @@ export default function ReviewPage({ row, index, total, onPrev, onNext, onBack, 
         ) : (
           <>
             <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13, fontWeight: 600, cursor: reviewable || status === 'reviewed' ? 'pointer' : 'default', opacity: reviewable || status === 'reviewed' ? 1 : 0.5 }}
-              title={reviewable ? '' : 'Pick a grade and at least one setup first'}>
+              title={reviewable ? '' : isDay ? 'Pick a grade and an entry tactic first' : 'Pick a grade and at least one setup first'}>
               <input type="checkbox" checked={status === 'reviewed'} disabled={!reviewable && status !== 'reviewed'}
                 onChange={(ev) => save({ status: ev.target.checked ? 'reviewed' : 'to_review' })} />
               Reviewed
             </label>
-            {!reviewable && status !== 'reviewed' && <span style={{ fontSize: 11.5, color: COLORS.dim }}>needs a grade and a setup</span>}
+            {!reviewable && status !== 'reviewed' && <span style={{ fontSize: 11.5, color: COLORS.dim }}>{isDay ? 'needs a grade and an entry tactic' : 'needs a grade and a setup'}</span>}
             <Btn onClick={() => save({ status: status === 'skipped' ? 'to_review' : 'skipped' })}>{status === 'skipped' ? 'Unskip' : 'Skip'}</Btn>
           </>
         )}

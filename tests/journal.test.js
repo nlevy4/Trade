@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest';
 import { computeRealized, parseRobinhoodImport, mergeImportedTrades } from '../src/lib/trades.js';
 import {
   buildJournalTrades, linkEntries, saveEntryPatch, tradeStatus, riskOf, canMarkReviewed,
-  mergeSettings, comboSetup, findItem, statsBy, itemLabel, holdTypeOf, isDayTrade,
+  mergeSettings, comboSetup, findItem, statsBy, itemLabel, holdTypeOf, isDayTrade, tradeStyleOf, tacticFor,
 } from '../src/lib/journal.js';
 
 const TODAY = '2026-12-12';
@@ -194,7 +194,7 @@ describe('choice list upgrade (v2)', () => {
       tactics: v1.lists.tactics.filter((t) => t.label !== 'TTF'),
       setups: v1.lists.setups.filter((t) => t.label !== 'Day trade scalp') };
     const up = mergeSettings(v1);
-    expect(up.version).toBe(3);
+    expect(up.version).toBe(4);
     expect(up.lists.setups.filter((x) => /^Overextension (reversal|short)$/.test(x.label)).map((x) => x.type)).toEqual(['pattern', 'pattern']);
     const l = labels(up, 'levels');
     expect(l).toEqual(expect.arrayContaining(['Daily 50 EMA', 'Daily 200 EMA', 'Other My level', 'Other 8 EMA ATR extension']));
@@ -203,6 +203,42 @@ describe('choice list upgrade (v2)', () => {
     // already v2: a level the user adds back by hand stays
     const again = mergeSettings({ ...up, lists: { ...up.lists, levels: [...up.lists.levels, { id: 'levels:daily:50-sma', label: '50 SMA', group: 'Daily' }] } });
     expect(labels(again, 'levels')).toContain('Daily 50 SMA');
+  });
+});
+
+describe('day trade vs swing review', () => {
+  it('style defaults from the hold, can be overridden, and decides what review needs', () => {
+    const [day] = build([T('2026-11-02', 'CRM', 'buy', 10, 100), T('2026-11-02', 'CRM', 'sell', 10, 101)]);
+    const [swing] = build([T('2026-11-02', 'CRM', 'buy', 10, 100), T('2026-11-04', 'CRM', 'sell', 10, 101)]);
+    expect(tradeStyleOf(day, null)).toBe('day');
+    expect(tradeStyleOf(swing, null)).toBe('swing');
+    expect(tradeStyleOf(swing, { tradeStyle: 'day' })).toBe('day');
+    expect(canMarkReviewed({ grade: 'A', entryTactic: 'tactics:5m:orb' }, day)).toBe(true);
+    expect(canMarkReviewed({ grade: 'A', entryTactic: 'tactics:5m:orb' }, swing)).toBe(false);
+    expect(canMarkReviewed({ grade: 'A', setups: ['x'] }, swing)).toBe(true);
+  });
+  it('day trades get 1M + 5M bounces, ORB and TTF; swing keeps its own list', () => {
+    const t = mergeSettings(null).lists.tactics;
+    const day = t.filter((x) => tacticFor(x, 'day')).map((x) => `${x.group} ${x.label}`);
+    expect(day).toEqual([
+      '1M 9 EMA Bounce', '1M 21 EMA Bounce', '1M 50 EMA Bounce', '1M 200 EMA Bounce', '1M VWAP Bounce',
+      '5M ORB', '5M TTF', '5M 9 EMA Bounce', '5M 21 EMA Bounce', '5M 50 EMA Bounce', '5M 200 EMA Bounce', '5M VWAP Bounce',
+    ]);
+    const swing = t.filter((x) => tacticFor(x, 'swing')).map((x) => `${x.group} ${x.label}`);
+    expect(swing).toContain('5M Flag Break');
+    expect(swing).toContain('15M Pivot');
+    expect(swing.some((x) => x.startsWith('1M') || x === '5M VWAP Bounce')).toBe(false);
+  });
+  it('saved v3 lists get the day-trade tactics once', () => {
+    const v3 = mergeSettings(null);
+    v3.version = 3;
+    v3.lists = { ...v3.lists, tactics: v3.lists.tactics.filter((x) => x.group !== '1M' && !/^(50|200) EMA Bounce|VWAP Bounce$/.test(x.label) || x.group === 'Other').map(({ scope, ...x }) => x) };
+    const up = mergeSettings(v3);
+    const day = up.lists.tactics.filter((x) => tacticFor(x, 'day')).map((x) => `${x.group} ${x.label}`);
+    expect(day).toHaveLength(12);
+    expect(up.lists.tactics.filter((x) => x.group === '5M').map((x) => x.label)).toEqual(['ORB', 'TTF', '9 EMA Bounce', '21 EMA Bounce', '50 EMA Bounce', '200 EMA Bounce', 'VWAP Bounce', 'Flag Break']);
+    expect(up.lists.tactics.find((x) => x.group === 'Other' && x.label === 'VWAP Bounce').scope).toBeUndefined();
+    expect(mergeSettings(up).lists.tactics).toHaveLength(up.lists.tactics.length);
   });
 });
 

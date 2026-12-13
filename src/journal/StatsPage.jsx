@@ -2,7 +2,7 @@
 // filtered by account and close date.
 import { useMemo, useState } from 'react';
 import { COLORS, MONO } from '../theme.js';
-import { STAT_DIMENSIONS, isDayTrade, statsBy } from '../lib/journal.js';
+import { STAT_DIMENSIONS, statsBy, tradeStyleOf } from '../lib/journal.js';
 import { Btn, accountName, inputStyle, money, panel, pnlColor, rMult } from './ui.jsx';
 
 export default function StatsPage({ rows, settings, accounts }) {
@@ -15,7 +15,7 @@ export default function StatsPage({ rows, settings, accounts }) {
   const scoped = useMemo(() => rows.filter((r) => r.trade.status === 'closed' && r.status !== 'old'
     && (account === 'all' || accountName(r.trade.account) === account)
     && (!from || r.trade.closeDate >= from) && (!to || r.trade.closeDate <= to)
-    && (style === 'all' || (style === 'day') === isDayTrade(r.trade))), [rows, account, from, to, style]);
+    && (style === 'all' || (style === 'day') === (tradeStyleOf(r.trade, r.entry) === 'day'))), [rows, account, from, to, style]);
   const table = useMemo(() => statsBy(scoped, dim, settings), [scoped, dim, settings]);
   const tagged = scoped.filter((r) => r.entry).length;
   const reviewed = scoped.filter((r) => r.status === 'reviewed').length;

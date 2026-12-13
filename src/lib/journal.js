@@ -293,7 +293,22 @@ export function tradeStatus(trade, entry, settings) {
   return 'to_review';
 }
 
-export const canMarkReviewed = (entry) => !!(entry && entry.grade && Array.isArray(entry.setups) && entry.setups.length);
+// Day trade or swing, as picked on the review page; until then a trade
+// opened and closed the same day counts as a day trade.
+export const TRADE_STYLES = [{ id: 'swing', label: 'Swing trade' }, { id: 'day', label: 'Day trade' }];
+export const tradeStyleOf = (trade, entry) => (entry && (entry.tradeStyle === 'day' || entry.tradeStyle === 'swing')
+  ? entry.tradeStyle : trade && isDayTrade(trade) ? 'day' : 'swing');
+
+// Reviewed needs a grade plus a setup (swing) or an entry tactic (day trade).
+export const canMarkReviewed = (entry, trade) => {
+  if (!entry || !entry.grade) return false;
+  if (tradeStyleOf(trade, entry) === 'day') return !!entry.entryTactic;
+  return Array.isArray(entry.setups) && entry.setups.length > 0;
+};
+
+// Which review mode an entry tactic shows in: 'day' = day trades only,
+// 'both' = day and swing, anything else = swing only.
+export const tacticFor = (item, style) => (style === 'day' ? item.scope === 'day' || item.scope === 'both' : item.scope !== 'day');
 
 // ── Risk / R ─────────────────────────────────────────────────────────────────
 
@@ -326,7 +341,7 @@ export const LIST_META = {
   setups:   { title: 'My setups' },
   actions:  { title: 'Setup actions' },
   levels:   { title: 'Setup levels', groups: ['Daily', 'Weekly', 'Other'] },
-  tactics:  { title: 'Entry tactics', groups: ['5M', '15M', '30M', 'Other'] },
+  tactics:  { title: 'Entry tactics', groups: ['1M', '5M', '15M', '30M', 'Other'] },
   tags:     { title: 'Tags' },
   mistakes: { title: 'Mistakes' },
 };
@@ -355,12 +370,13 @@ export function defaultLists() {
       DAY_TRADE_SCALP,
       { id: 'setups:no-setup', label: 'No setup', type: 'none', hidden: false },
     ],
-    tactics: grouped('tactics', {
-      '5M': ['21 EMA Bounce', '9 EMA Bounce', 'Flag Break', 'ORB', 'TTF'],
+    tactics: withTacticScope(grouped('tactics', {
+      '1M': DAY_BOUNCES,
+      '5M': ['ORB', 'TTF', '9 EMA Bounce', '21 EMA Bounce', '50 EMA Bounce', '200 EMA Bounce', 'VWAP Bounce', 'Flag Break'],
       '15M': ['Pivot', 'ORB'],
       '30M': ['Pivot', 'ORB'],
       Other: ['VWAP Bounce', 'PDH/L Break', 'Through VWAP', 'LOD/HOD Break', 'No Trigger', 'N/A'],
-    }),
+    })),
     tags: items('tags', ['Option flow', 'High daily RS', 'Anticipation', 'Intuition', 'High daily RW', 'Day trade']),
     mistakes: items('mistakes', [
       'Chased the entry', 'Oversized', 'Moved the stop', 'Revenge trade', 'Exited early', "Didn't take the stop",
@@ -375,7 +391,37 @@ const OVEREXTENSION_SETUPS = [
   { id: 'setups:overextension-reversal', label: 'Overextension reversal', type: 'pattern', hidden: false },
   { id: 'setups:overextension-short', label: 'Overextension short', type: 'pattern', hidden: false },
 ];
-const SETTINGS_VERSION = 3;
+const SETTINGS_VERSION = 4;
+const DAY_BOUNCES = ['9 EMA Bounce', '21 EMA Bounce', '50 EMA Bounce', '200 EMA Bounce', 'VWAP Bounce'];
+const BOTH_5M = ['ORB', 'TTF', '9 EMA Bounce', '21 EMA Bounce'];
+function withTacticScope(tactics) {
+  return tactics.map((t) => {
+    if (t.group === '1M' && DAY_BOUNCES.includes(t.label)) return { ...t, scope: 'day' };
+    if (t.group === '5M' && BOTH_5M.includes(t.label)) return { ...t, scope: 'both' };
+    if (t.group === '5M' && DAY_BOUNCES.includes(t.label)) return { ...t, scope: 'day' };
+    return t;
+  });
+}
+// v3 → v4: day-trade entry tactics (1M and 5M bounces; 5M ORB, TTF and the
+// 9/21 EMA bounces shared with swing trades).
+function upgradeV4(lists, defaults) {
+  let tactics = lists.tactics.map((t) => (t.group === '5M' && BOTH_5M.includes(t.label) && !t.scope ? { ...t, scope: 'both' } : t));
+  const def = (group, label) => defaults.tactics.find((t) => t.group === group && t.label === label);
+  let after = (t) => t.group === '5M' && t.label === '21 EMA Bounce';
+  for (const label of ['50 EMA Bounce', '200 EMA Bounce', 'VWAP Bounce']) {
+    tactics = addMissing(tactics, def('5M', label), after);
+    after = ((l) => (t) => t.group === '5M' && t.label === l)(label);
+  }
+  // Put 5M in the default order (ORB, TTF, bounces, Flag Break); the user's own 5M items follow.
+  const order = defaults.tactics.filter((t) => t.group === '5M').map((t) => t.label);
+  const rank = (t) => { const i = order.indexOf(t.label); return i < 0 ? order.length : i; };
+  const fiveMin = tactics.filter((t) => t.group === '5M').sort((x, y) => rank(x) - rank(y));
+  const firstAt = tactics.findIndex((t) => t.group === '5M');
+  if (firstAt >= 0) tactics = [...tactics.slice(0, firstAt).filter((t) => t.group !== '5M'), ...fiveMin, ...tactics.slice(firstAt).filter((t) => t.group !== '5M')];
+  const oneMin = DAY_BOUNCES.map((label) => def('1M', label));
+  tactics = [...oneMin.filter((item) => !tactics.some((t) => t.id === item.id)), ...tactics];
+  return { ...lists, tactics };
+}
 
 // v1 → v2: trim the setup levels (no 4 EMA / SMAs / AVWAPs / SMA ATR
 // extension; 50 EMA and 200 EMA instead), add the "Day trade scalp" setup and
@@ -412,6 +458,7 @@ export function mergeSettings(stored) {
   for (const name of Object.keys(LIST_META)) lists[name] = Array.isArray(s.lists && s.lists[name]) ? s.lists[name] : defaults[name];
   if (s.lists && !(s.version >= 2)) lists = upgradeV2(lists, defaults);
   if (s.lists && !(s.version >= 3)) lists = upgradeV3(lists);
+  if (s.lists && !(s.version >= 4)) lists = upgradeV4(lists, defaults);
   return { version: SETTINGS_VERSION, skipBefore: s.skipBefore || null, lists };
 }
 

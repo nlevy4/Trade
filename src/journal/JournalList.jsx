@@ -3,7 +3,7 @@
 import { useMemo, useState } from 'react';
 import { AlertCircle, ChevronDown, ChevronRight, StickyNote } from 'lucide-react';
 import { COLORS, MONO } from '../theme.js';
-import { HOLD_TYPES, findItem, holdTypeOf, itemLabel, riskOf } from '../lib/journal.js';
+import { HOLD_TYPES, findItem, holdTypeOf, itemLabel, riskOf, tradeStyleOf } from '../lib/journal.js';
 import {
   Btn, Chip, DraftText, HOLD_COLORS, HoldMenu, HoldTag, StatusBadge, accountName, fmtDay, inputStyle, money, panel, pct, pnlColor,
   price, rMult, sectionLabel, sideLabel,
@@ -40,6 +40,7 @@ function TradeRow({ row, settings, accountSizes, onOpen, onHoldType }) {
   const setups = (entry?.setups || []).map((id) => findItem(settings, 'setups', id)).filter(Boolean);
   const tactic = entry?.entryTactic ? findItem(settings, 'tactics', entry.entryTactic) : null;
   const isOpen = trade.status === 'open';
+  const isDay = tradeStyleOf(trade, entry) === 'day';
   return (
     <div onClick={onOpen} role="button"
       style={{ display: 'grid', gridTemplateColumns: GRID, gap: 10, alignItems: 'center', padding: '8px 12px', borderTop: `1px solid ${COLORS.border}`, cursor: 'pointer', fontSize: 12.5 }}
@@ -56,7 +57,7 @@ function TradeRow({ row, settings, accountSizes, onOpen, onHoldType }) {
         {isOpen && onHoldType && <HoldMenu value={holdTypeOf(entry)} types={HOLD_TYPES} onChange={(v) => onHoldType(row, v)} />}
       </div>
       <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap', minWidth: 0 }}>
-        {setups.length ? setups.map((s) => <Chip key={s.id}>{s.label}</Chip>) : <span style={{ color: COLORS.dim }}>-</span>}
+        {setups.length ? setups.map((s) => <Chip key={s.id}>{s.label}</Chip>) : isDay ? <span style={{ fontSize: 11, color: COLORS.dim, border: `1px dashed ${COLORS.border}`, borderRadius: 999, padding: '1px 8px' }}>Day trade</span> : <span style={{ color: COLORS.dim }}>-</span>}
       </div>
       <div style={{ color: tactic ? COLORS.text : COLORS.dim, fontSize: 12 }}>{tactic ? itemLabel('tactics', tactic) : '-'}</div>
       <div style={{ fontFamily: MONO, textAlign: 'right' }}>
@@ -64,8 +65,8 @@ function TradeRow({ row, settings, accountSizes, onOpen, onHoldType }) {
         <div style={{ fontSize: 11, color: COLORS.dim }}>{isOpen ? 'realized' : pct(trade.pnlPct)}</div>
       </div>
       <div style={{ fontFamily: MONO, textAlign: 'right', color: r == null ? COLORS.dim : pnlColor(r) }}>{rMult(r)}</div>
-      <div style={{ fontFamily: MONO, textAlign: 'right', color: stop ? COLORS.text : COLORS.amber }} title={stop ? '' : 'No stop set'}>
-        {stop ? price(Number(stop)) : <AlertCircle size={12} />}
+      <div style={{ fontFamily: MONO, textAlign: 'right', color: stop ? COLORS.text : isDay ? COLORS.dim : COLORS.amber }} title={stop || isDay ? '' : 'No stop set'}>
+        {stop ? price(Number(stop)) : isDay ? '-' : <AlertCircle size={12} />}
       </div>
       <div><StatusBadge status={status} grade={entry?.grade} /></div>
     </div>
