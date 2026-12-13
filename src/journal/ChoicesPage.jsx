@@ -6,7 +6,7 @@ import { COLORS, MONO } from '../theme.js';
 import { LIST_META, SETUP_TYPES, newItem } from '../lib/journal.js';
 import { AddNew, Btn, DraftText, inputStyle, panel, sectionLabel } from './ui.jsx';
 
-const ORDER = ['setups', 'actions', 'levels', 'tactics', 'market', 'sector', 'tags', 'mistakes'];
+const ORDER = ['setups', 'actions', 'levels', 'tactics', 'market', 'sector', 'mistakes'];
 const typeLabel = (t) => (SETUP_TYPES.find((x) => x.id === t) || SETUP_TYPES[1]).label;
 
 function ListEditor({ name, settings, store, usage }) {
@@ -17,7 +17,7 @@ function ListEditor({ name, settings, store, usage }) {
   const rename = (id, label) => { if (label.trim()) update((list) => list.map((i) => (i.id === id ? { ...i, label: label.trim() } : i))); };
   const toggleHidden = (id) => update((list) => list.map((i) => (i.id === id ? { ...i, hidden: !i.hidden } : i)));
   const add = (label, group) => {
-    const extra = name === 'setups' ? { type: group === 'Catalyst' ? 'catalyst' : 'pattern' } : meta.groups ? { group } : {};
+    const extra = name === 'setups' ? { type: (SETUP_TYPES.find((t) => t.label === group) || SETUP_TYPES[1]).id } : meta.groups ? { group } : {};
     update((list) => [...list, newItem(name, label, extra)]);
   };
   const hiddenCount = items.filter((i) => i.hidden).length;
@@ -55,7 +55,7 @@ function ListEditor({ name, settings, store, usage }) {
         );
       })}
       <div style={{ marginTop: 8 }}>
-        <AddNew label="+ Add" groups={name === 'setups' ? ['Pattern', 'Catalyst'] : meta.groups} onAdd={add} />
+        <AddNew label="+ Add" groups={name === 'setups' ? ['Pattern', 'Catalyst', 'Day trade'] : meta.groups} onAdd={add} />
       </div>
     </div>
   );

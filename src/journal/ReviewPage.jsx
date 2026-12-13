@@ -4,10 +4,10 @@ import { useMemo, useState } from 'react';
 import { AlertCircle, ChevronLeft, ChevronRight } from 'lucide-react';
 import { COLORS, MONO } from '../theme.js';
 import {
-  SETUP_TYPES, LIST_META, canMarkReviewed, comboSetup, findItem, itemLabel, newItem, riskOf,
+  HOLD_TYPES, SETUP_TYPES, LIST_META, canMarkReviewed, comboSetup, findItem, itemLabel, newItem, holdTypeOf, riskOf,
 } from '../lib/journal.js';
 import {
-  AddNew, Btn, Chip, DraftText, StatusBadge, accountName, fmtShort, holdLabel, inputStyle, money, panel,
+  AddNew, Btn, Chip, DraftText, HoldPicker, HoldTag, StatusBadge, accountName, fmtShort, holdLabel, inputStyle, money, panel,
   pct, plainMoney, pnlColor, price, rMult, sectionLabel, sideLabel,
 } from './ui.jsx';
 
@@ -128,10 +128,10 @@ function SetupPicker({ settings, values = [], onChange, onAddItem, onEditSetups 
       <div style={chipRow}>
         {shown.map((s) => <Chip key={s.id} active={values.includes(s.id)} onClick={() => toggle(s.id)}>{s.label}</Chip>)}
         {!shown.length && <span style={{ fontSize: 12, color: COLORS.dim }}>{q ? 'No setups match.' : 'None saved yet.'}</span>}
-        {(q || type === 'pattern' || type === 'catalyst') && (
-          <AddNew label="+ New setup" groups={['Pattern', 'Catalyst']}
+        {(q || type === 'pattern' || type === 'catalyst' || type === 'daytrade') && (
+          <AddNew label="+ New setup" groups={['Pattern', 'Catalyst', 'Day trade']}
             onAdd={(label, group) => {
-              const item = newItem('setups', label, { type: (group || 'Pattern').toLowerCase() });
+              const item = newItem('setups', label, { type: (SETUP_TYPES.find((t) => t.label === group) || SETUP_TYPES[1]).id });
               onAddItem('setups', item, false);
               onChange([...values, item.id]);
             }} />
@@ -200,7 +200,6 @@ export default function ReviewPage({ row, index, total, onPrev, onNext, onBack, 
     if (list === 'market') save({ market: item.id });
     else if (list === 'sector') save({ sector: item.id });
     else if (list === 'tactics') save({ entryTactic: item.id });
-    else if (list === 'tags') save({ tags: [...(e.tags || []), item.id] });
     else if (list === 'mistakes') save({ mistakes: [...(e.mistakes || []), item.id] });
   };
 
@@ -219,6 +218,7 @@ export default function ReviewPage({ row, index, total, onPrev, onNext, onBack, 
         <div style={{ display: 'flex', alignItems: 'baseline', gap: 10, flexWrap: 'wrap', marginBottom: 14 }}>
           <div style={{ fontSize: 18, fontWeight: 700 }}>{trade.label}</div>
           <div style={{ fontSize: 12.5, color: COLORS.muted }}>{sideLabel(trade)} · {accountName(trade.account)}</div>
+          {isOpen ? <HoldPicker value={holdTypeOf(e)} types={HOLD_TYPES} onChange={(v) => save({ holdType: v })} /> : holdTypeOf(e) && <HoldTag value={holdTypeOf(e)} types={HOLD_TYPES} />}
           <div style={{ marginLeft: 'auto' }}><StatusBadge status={status} grade={e.grade} /></div>
         </div>
         <div style={{ display: 'flex', gap: 18, flexWrap: 'wrap' }}>
@@ -310,9 +310,6 @@ export default function ReviewPage({ row, index, total, onPrev, onNext, onBack, 
           <div style={{ fontSize: 11, color: COLORS.dim, marginTop: 8 }}>
             Risk $ = |avg entry − initial stop| × {trade.totalQty}{trade.mult === 100 ? ' × 100' : ''}. R = P&amp;L ÷ risk $.
           </div>
-        </Field>
-        <Field label="Tags">
-          <MultiPick list="tags" settings={settings} values={e.tags} onChange={(v) => save({ tags: v })} onAddItem={addItem} />
         </Field>
         <Field label="Entry note">
           <DraftText value={e.entryNote} onSave={(v) => save({ entryNote: v })} placeholder="Why did you take it? What was the plan?" />

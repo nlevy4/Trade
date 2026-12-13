@@ -22,6 +22,7 @@ export const STATUS_META = {
   to_review: { label: 'To review', color: COLORS.amber },
   reviewed: { label: 'Reviewed', color: COLORS.green },
   skipped: { label: 'Skipped', color: COLORS.dim },
+  old: { label: 'Old', color: COLORS.dim },
   open: { label: 'Open', color: COLORS.text },
 };
 
@@ -122,4 +123,32 @@ export function DraftText({ value, onSave, placeholder, rows = 3, multiline = tr
   };
   const common = { value: draft, placeholder, onChange: change, onBlur: () => flush(draft), style: { ...inputStyle, width: '100%', ...style } };
   return multiline ? <textarea rows={rows} {...common} style={{ ...common.style, resize: 'vertical', lineHeight: 1.5 }} /> : <input {...common} />;
+}
+
+const HOLD_COLORS = { long_term: '#60A5FA', bag_hold: '#F0506E' };
+
+// Two small toggle chips: Long term / Bag hold (click again to clear).
+// Stops the click from also opening the row it sits in.
+export function HoldPicker({ value, onChange, types }) {
+  return (
+    <span style={{ display: 'inline-flex', gap: 4 }} onClick={(e) => e.stopPropagation()}>
+      {types.map((h) => {
+        const active = value === h.id;
+        const c = HOLD_COLORS[h.id];
+        return (
+          <button key={h.id} onClick={() => onChange(active ? null : h.id)} title={active ? `Clear "${h.label}"` : `Mark as ${h.label.toLowerCase()}`}
+            style={{ background: active ? c : 'none', color: active ? COLORS.bg : c, border: `1px ${active ? 'solid' : 'dashed'} ${c}`, borderRadius: 999, padding: '0 8px', fontSize: 10.5, fontWeight: 700, cursor: 'pointer', lineHeight: '17px', fontFamily: SANS, opacity: active ? 1 : 0.75 }}>
+            {h.label}
+          </button>
+        );
+      })}
+    </span>
+  );
+}
+
+export function HoldTag({ value, types }) {
+  const h = types.find((x) => x.id === value);
+  if (!h) return null;
+  const c = HOLD_COLORS[h.id];
+  return <span style={{ border: `1px solid ${c}`, color: c, borderRadius: 999, padding: '0 7px', fontSize: 10.5, fontWeight: 700, lineHeight: '16px', whiteSpace: 'nowrap' }}>{h.label}</span>;
 }

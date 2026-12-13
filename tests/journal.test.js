@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest';
 import { computeRealized, parseRobinhoodImport, mergeImportedTrades } from '../src/lib/trades.js';
 import {
   buildJournalTrades, linkEntries, saveEntryPatch, tradeStatus, riskOf, canMarkReviewed,
-  mergeSettings, comboSetup, findItem, statsBy, itemLabel,
+  mergeSettings, comboSetup, findItem, statsBy, itemLabel, holdTypeOf, isDayTrade,
 } from '../src/lib/journal.js';
 
 const TODAY = '2026-12-12';
@@ -165,6 +165,52 @@ describe('re-importing keeps journal entries', () => {
   });
 });
 
+describe('choice list upgrade (v2)', () => {
+  const labels = (s, list) => s.lists[list].map((i) => (i.group ? `${i.group} ${i.label}` : i.label));
+  it('new installs get the trimmed defaults', () => {
+    const s = mergeSettings(null);
+    expect(labels(s, 'levels').filter((l) => l.startsWith('Daily'))).toEqual(['Daily 9 EMA', 'Daily 21 EMA', 'Daily 50 EMA', 'Daily 200 EMA']);
+    expect(labels(s, 'levels').some((l) => /AVWAP|SMA/.test(l))).toBe(false);
+    expect(labels(s, 'tactics')).toContain('5M TTF');
+    expect(s.lists.setups.find((x) => x.label === 'Day trade scalp').type).toBe('daytrade');
+  });
+  it('upgrades saved v1 lists once, keeping the user’s own items', () => {
+    const v1 = mergeSettings(null);
+    v1.version = 1;
+    v1.lists = { ...v1.lists,
+      levels: [...v1.lists.levels.filter((l) => l.label !== '50 EMA' && l.label !== '200 EMA'),
+        { id: 'levels:daily:4-ema', label: '4 EMA', group: 'Daily' }, { id: 'levels:daily:50-sma', label: '50 SMA', group: 'Daily' },
+        { id: 'levels:avwap:x', label: 'AVWAP from ATH', group: 'AVWAP' }, { id: 'levels:other:50-sma-atr', label: '50 SMA ATR extension', group: 'Other' },
+        { id: 'levels:other:mine', label: 'My level', group: 'Other' }],
+      tactics: v1.lists.tactics.filter((t) => t.label !== 'TTF'),
+      setups: v1.lists.setups.filter((t) => t.label !== 'Day trade scalp') };
+    const up = mergeSettings(v1);
+    expect(up.version).toBe(2);
+    const l = labels(up, 'levels');
+    expect(l).toEqual(expect.arrayContaining(['Daily 50 EMA', 'Daily 200 EMA', 'Other My level', 'Other 8 EMA ATR extension']));
+    expect(l.some((x) => /4 EMA|SMA|AVWAP/.test(x))).toBe(false);
+    expect(labels(up, 'tactics').filter((x) => x === '5M TTF')).toHaveLength(1);
+    // already v2: a level the user adds back by hand stays
+    const again = mergeSettings({ ...up, lists: { ...up.lists, levels: [...up.lists.levels, { id: 'levels:daily:50-sma', label: '50 SMA', group: 'Daily' }] } });
+    expect(labels(again, 'levels')).toContain('Daily 50 SMA');
+  });
+});
+
+describe('hold type (long term / bag hold)', () => {
+  it('reads only known values and survives new fills on the open trade', () => {
+    expect(holdTypeOf(null)).toBe(null);
+    expect(holdTypeOf({ holdType: 'junk' })).toBe(null);
+    expect(holdTypeOf({ holdType: 'bag_hold' })).toBe('bag_hold');
+    const history = [T('2026-11-02', 'PLTR', 'buy', 10, 30)];
+    const [t] = build(history);
+    const journal = saveEntryPatch({}, t, null, { holdType: 'long_term' });
+    const grown = build([...history, T('2026-11-09', 'PLTR', 'buy', 5, 25)])[0];
+    expect(grown.id).not.toBe(t.id);
+    expect(holdTypeOf(linkEntries([grown], journal).get(grown.id).entry)).toBe('long_term');
+    expect(holdTypeOf(saveEntryPatch(journal, t, t.id, { holdType: null })[t.id])).toBe(null);
+  });
+});
+
 describe('review status, risk and R', () => {
   const [closed] = build([T('2026-11-02', 'CRM', 'buy', 10, 100), T('2026-11-05', 'CRM', 'sell', 10, 110)]);
   const [open] = build([T('2026-11-02', 'CRM', 'buy', 10, 100)]);
@@ -175,10 +221,17 @@ describe('review status, risk and R', () => {
     expect(tradeStatus(closed, { status: 'reviewed' }, {})).toBe('reviewed');
   });
 
-  it('the skip-before cutoff marks older closed trades skipped unless set by hand', () => {
-    expect(tradeStatus(closed, null, { skipBefore: '2026-11-06' })).toBe('skipped');
+  it('the skip-before cutoff marks older closed trades old (not skipped) unless set by hand', () => {
+    expect(tradeStatus(closed, null, { skipBefore: '2026-11-06' })).toBe('old');
+    expect(tradeStatus(closed, { status: 'skipped' }, { skipBefore: '2026-11-06' })).toBe('skipped');
     expect(tradeStatus(closed, null, { skipBefore: '2026-11-05' })).toBe('to_review');
     expect(tradeStatus(closed, { status: 'reviewed' }, { skipBefore: '2026-12-01' })).toBe('reviewed');
+  });
+
+  it('day trade = opened and closed the same day; anything held overnight is a swing', () => {
+    const [day] = build([T('2026-11-02', 'CRM', 'buy', 10, 100), T('2026-11-02', 'CRM', 'sell', 10, 101)]);
+    expect(isDayTrade(day)).toBe(true);
+    expect(isDayTrade(closed)).toBe(false);
   });
 
   it('reviewed needs a grade and at least one setup', () => {
@@ -199,7 +252,7 @@ describe('review status, risk and R', () => {
 describe('choices and stats', () => {
   it('fills missing lists with defaults and builds combo setups', () => {
     const s = mergeSettings(null);
-    expect(s.lists.setups.map((i) => i.label)).toEqual(['Pennant or flag breakout', 'No setup']);
+    expect(s.lists.setups.map((i) => i.label)).toEqual(['Pennant or flag breakout', 'Day trade scalp', 'No setup']);
     const bounce = findItem(s, 'actions', 'actions:bounce');
     const ema9 = s.lists.levels.find((l) => l.label === '9 EMA');
     expect(comboSetup(bounce, ema9).label).toBe('9 EMA bounce');

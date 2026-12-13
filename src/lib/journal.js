@@ -283,10 +283,13 @@ export function saveEntryPatch(journal, trade, linkedEntryId, patch, now = new D
   return next;
 }
 
+// Day trade: opened and fully closed on the same day. Everything else is a swing.
+export const isDayTrade = (trade) => trade.status === 'closed' && trade.holdDays === 0;
+
 export function tradeStatus(trade, entry, settings) {
   if (trade.status === 'open') return 'open';
   if (entry && entry.status) return entry.status;
-  if (settings && settings.skipBefore && trade.closeDate < settings.skipBefore) return 'skipped';
+  if (settings && settings.skipBefore && trade.closeDate < settings.skipBefore) return 'old';
   return 'to_review';
 }
 
@@ -322,7 +325,7 @@ export const LIST_META = {
   sector:   { title: 'Sector' },
   setups:   { title: 'My setups' },
   actions:  { title: 'Setup actions' },
-  levels:   { title: 'Setup levels', groups: ['Daily', 'Weekly', 'AVWAP', 'Other'] },
+  levels:   { title: 'Setup levels', groups: ['Daily', 'Weekly', 'Other'] },
   tactics:  { title: 'Entry tactics', groups: ['5M', '15M', '30M', 'Other'] },
   tags:     { title: 'Tags' },
   mistakes: { title: 'Mistakes' },
@@ -332,6 +335,7 @@ export const SETUP_TYPES = [
   { id: 'combo', label: 'Action + Level' },
   { id: 'pattern', label: 'Pattern' },
   { id: 'catalyst', label: 'Catalyst' },
+  { id: 'daytrade', label: 'Day trade' },
   { id: 'none', label: 'No setup' },
 ];
 
@@ -341,17 +345,17 @@ export function defaultLists() {
     sector: items('sector', ['Strong', 'Weak', 'Neutral', 'N/A']),
     actions: items('actions', ['Bounce', 'Undercut & Rally', 'Breakout']),
     levels: grouped('levels', {
-      Daily: ['4 EMA', '9 EMA', '21 EMA', '50 SMA', '100 SMA', '200 SMA'],
+      Daily: ['9 EMA', '21 EMA', '50 EMA', '200 EMA'],
       Weekly: ['9 WK EMA', '21 WK EMA'],
-      AVWAP: ['AVWAP from ATH', 'AVWAP from ATL', 'AVWAP from Earnings', 'AVWAP from 52WK High', 'AVWAP from News'],
-      Other: ['Support', 'Resistance', '8 EMA ATR extension', 'ATH', '50 SMA ATR extension'],
+      Other: ['Support', 'Resistance', '8 EMA ATR extension', 'ATH'],
     }),
     setups: [
       { id: 'setups:pennant-or-flag-breakout', label: 'Pennant or flag breakout', type: 'pattern', hidden: false },
+      DAY_TRADE_SCALP,
       { id: 'setups:no-setup', label: 'No setup', type: 'none', hidden: false },
     ],
     tactics: grouped('tactics', {
-      '5M': ['21 EMA Bounce', '9 EMA Bounce', 'Flag Break', 'ORB'],
+      '5M': ['21 EMA Bounce', '9 EMA Bounce', 'Flag Break', 'ORB', 'TTF'],
       '15M': ['Pivot', 'ORB'],
       '30M': ['Pivot', 'ORB'],
       Other: ['VWAP Bounce', 'PDH/L Break', 'Through VWAP', 'LOD/HOD Break', 'No Trigger', 'N/A'],
@@ -365,13 +369,40 @@ export function defaultLists() {
   };
 }
 
+const DAY_TRADE_SCALP = { id: 'setups:day-trade-scalp', label: 'Day trade scalp', type: 'daytrade', hidden: false };
+const SETTINGS_VERSION = 2;
+
+// v1 → v2: trim the setup levels (no 4 EMA / SMAs / AVWAPs / SMA ATR
+// extension; 50 EMA and 200 EMA instead), add the "Day trade scalp" setup and
+// the 5M TTF entry tactic. Only touches the lists, and only once.
+const DROPPED_LEVEL = (l) => l.group === 'AVWAP' || /^(4 EMA|50 SMA|100 SMA|200 SMA)$/i.test(l.label) || /SMA ATR extension/i.test(l.label);
+function upgradeV2(lists, defaults) {
+  const addMissing = (list, item, after) => {
+    if (list.some((i) => i.id === item.id || (i.label.toLowerCase() === item.label.toLowerCase() && i.group === item.group))) return list;
+    const at = after ? list.findIndex(after) : -1;
+    return at < 0 ? [...list, item] : [...list.slice(0, at + 1), item, ...list.slice(at + 1)];
+  };
+  const level = (label) => defaults.levels.find((l) => l.label === label);
+  let levels = lists.levels.filter((l) => !DROPPED_LEVEL(l));
+  levels = addMissing(levels, level('50 EMA'), (l) => l.group === 'Daily' && l.label === '21 EMA');
+  levels = addMissing(levels, level('200 EMA'), (l) => l.group === 'Daily' && l.label === '50 EMA');
+  const ttf = defaults.tactics.find((t) => t.group === '5M' && t.label === 'TTF');
+  return {
+    ...lists,
+    levels,
+    setups: addMissing(lists.setups, DAY_TRADE_SCALP),
+    tactics: addMissing(lists.tactics, ttf, (t) => t.group === '5M' && t.label === 'ORB'),
+  };
+}
+
 // Saved settings with any missing lists filled from the defaults.
 export function mergeSettings(stored) {
   const s = stored && typeof stored === 'object' ? stored : {};
   const defaults = defaultLists();
-  const lists = {};
+  let lists = {};
   for (const name of Object.keys(LIST_META)) lists[name] = Array.isArray(s.lists && s.lists[name]) ? s.lists[name] : defaults[name];
-  return { version: 1, skipBefore: s.skipBefore || null, lists };
+  if (s.lists && !(s.version >= 2)) lists = upgradeV2(lists, defaults);
+  return { version: SETTINGS_VERSION, skipBefore: s.skipBefore || null, lists };
 }
 
 // Display label for a list item ("5M ORB" for timeframe tactics).
@@ -405,7 +436,6 @@ export const STAT_DIMENSIONS = [
   { id: 'setups', label: 'Setup', list: 'setups', multi: true },
   { id: 'entryTactic', label: 'Entry tactic', list: 'tactics' },
   { id: 'mistakes', label: 'Mistake', list: 'mistakes', multi: true },
-  { id: 'tags', label: 'Tag', list: 'tags', multi: true },
   { id: 'grade', label: 'Grade' },
 ];
 
@@ -441,3 +471,13 @@ export function statsBy(rows, dimensionId, settings, accountSizes = {}) {
     }))
     .sort((x, y) => y.count - x.count || y.totalPnl - x.totalPnl);
 }
+
+// ── Hold type (open positions) ───────────────────────────────────────────────
+
+// How an open position is being held. Stored on the entry as holdType; no
+// value means an active trade.
+export const HOLD_TYPES = [
+  { id: 'long_term', label: 'Long term' },
+  { id: 'bag_hold', label: 'Bag hold' },
+];
+export const holdTypeOf = (entry) => (entry && HOLD_TYPES.some((h) => h.id === entry.holdType) ? entry.holdType : null);

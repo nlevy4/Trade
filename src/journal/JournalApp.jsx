@@ -21,7 +21,7 @@ export default function JournalApp({ view, navigate, rows, store, accounts }) {
       const e = r.entry;
       if (!e) continue;
       [e.market, e.sector, e.entryTactic].forEach(bump);
-      [...(e.setups || []), ...(e.tags || []), ...(e.mistakes || [])].forEach(bump);
+      [...(e.setups || []), ...(e.mistakes || [])].forEach(bump);
     }
     return u;
   }, [rows]);

@@ -3,9 +3,9 @@
 import { useMemo, useState } from 'react';
 import { AlertCircle, StickyNote } from 'lucide-react';
 import { COLORS, MONO } from '../theme.js';
-import { findItem, itemLabel, riskOf } from '../lib/journal.js';
+import { HOLD_TYPES, findItem, holdTypeOf, itemLabel, riskOf } from '../lib/journal.js';
 import {
-  Btn, Chip, DraftText, StatusBadge, accountName, fmtDay, inputStyle, money, panel, pct, pnlColor,
+  Btn, Chip, DraftText, HoldPicker, HoldTag, StatusBadge, accountName, fmtDay, inputStyle, money, panel, pct, pnlColor,
   price, rMult, sectionLabel, sideLabel,
 } from './ui.jsx';
 
@@ -32,7 +32,7 @@ export function filterRows(rows, f) {
   return { open, closed };
 }
 
-function TradeRow({ row, settings, accountSizes, onOpen }) {
+function TradeRow({ row, settings, accountSizes, onOpen, onHoldType }) {
   const { trade, entry, status } = row;
   const { r } = riskOf(trade, entry, accountSizes[accountName(trade.account)]);
   const stop = entry?.currentStop || entry?.initialStop;
@@ -49,6 +49,10 @@ function TradeRow({ row, settings, accountSizes, onOpen }) {
         <div style={{ fontSize: 11, color: COLORS.dim }}>
           {sideLabel(trade)} · {accountName(trade.account)}{isOpen ? ` · ${trade.openQty} open` : ''}
         </div>
+        {isOpen && onHoldType && (
+          <div style={{ marginTop: 4 }}><HoldPicker value={holdTypeOf(entry)} types={HOLD_TYPES} onChange={(v) => onHoldType(row, v)} /></div>
+        )}
+        {!isOpen && holdTypeOf(entry) && <div style={{ marginTop: 4 }}><HoldTag value={holdTypeOf(entry)} types={HOLD_TYPES} /></div>}
       </div>
       <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap', minWidth: 0 }}>
         {setups.length ? setups.map((s) => <Chip key={s.id}>{s.label}</Chip>) : <span style={{ color: COLORS.dim }}>-</span>}
@@ -123,12 +127,19 @@ export default function JournalList({ rows, settings, store, accounts, filters, 
     return [...map.entries()];
   }, [closed]);
   const counts = useMemo(() => {
-    const c = { to_review: 0, reviewed: 0, skipped: 0 };
+    const c = { to_review: 0, reviewed: 0, skipped: 0, old: 0 };
     for (const r of rows) if (c[r.status] !== undefined) c[r.status] += 1;
     return c;
   }, [rows]);
   const closedIds = useMemo(() => closed.map((r) => r.trade.id), [closed]);
-  const openIds = useMemo(() => open.map((r) => r.trade.id), [open]);
+  // Open positions split into active trades, then long-term holds, then bag
+  // holds; the review page steps through them in that same order.
+  const openGroups = useMemo(() => {
+    const groups = [{ id: null, label: 'Active trades', rows: [] }, ...HOLD_TYPES.map((h) => ({ ...h, rows: [] }))];
+    for (const r of open) groups.find((g) => g.id === holdTypeOf(r.entry)).rows.push(r);
+    return groups.filter((g) => g.rows.length);
+  }, [open]);
+  const openIds = useMemo(() => openGroups.flatMap((g) => g.rows.map((r) => r.trade.id)), [openGroups]);
   const set = (patch) => { setFilters({ ...filters, ...patch }); setDaysShown(DAYS_PER_PAGE); };
   const filtered = JSON.stringify(filters) !== JSON.stringify(EMPTY_FILTERS);
   const visibleSetups = settings.lists.setups;
@@ -140,7 +151,7 @@ export default function JournalList({ rows, settings, store, accounts, filters, 
         <div style={{ fontSize: 18, fontWeight: 700 }}>Journal</div>
         <div style={{ fontSize: 12, color: COLORS.dim }}>
           <span style={{ color: COLORS.amber }}>{counts.to_review} to review</span> · {counts.reviewed} reviewed · {counts.skipped} skipped
-          {settings.skipBefore && <> · trades closed before {settings.skipBefore} are skipped</>}
+          {settings.skipBefore && <> · {counts.old} old (closed before {settings.skipBefore}, not in the review queue)</>}
         </div>
         <div style={{ marginLeft: 'auto' }}><Btn onClick={onEditChoices}>Edit choices</Btn></div>
       </div>
@@ -162,6 +173,7 @@ export default function JournalList({ rows, settings, store, accounts, filters, 
           <option value="to_review">To review</option>
           <option value="reviewed">Reviewed</option>
           <option value="skipped">Skipped</option>
+          {settings.skipBefore && <option value="old">Old (before {settings.skipBefore})</option>}
         </select>
         <select value={filters.account} onChange={(e) => set({ account: e.target.value })} style={sel} aria-label="Account">
           <option value="all">All accounts</option>
@@ -184,11 +196,26 @@ export default function JournalList({ rows, settings, store, accounts, filters, 
 
       {open.length > 0 && (
         <div style={{ ...panel, marginBottom: 18, overflow: 'hidden' }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '10px 12px' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '10px 12px', flexWrap: 'wrap' }}>
             <span style={sectionLabel}>Open positions</span>
-            <span style={{ fontSize: 11.5, color: COLORS.dim }}>{open.length} open</span>
+            <span style={{ fontSize: 11.5, color: COLORS.dim }}>
+              {open.length} open{openGroups.filter((g) => g.id).map((g) => ` · ${g.rows.length} ${g.label.toLowerCase()}`).join('')}
+            </span>
           </div>
-          {open.map((r) => <TradeRow key={r.trade.id} row={r} settings={settings} accountSizes={store.accountSizes} onOpen={() => onOpen(r.trade.id, openIds)} />)}
+          {openGroups.map((g) => (
+            <div key={g.id || 'active'}>
+              {openGroups.length > 1 && (
+                <div style={{ padding: '6px 12px', fontSize: 11, color: COLORS.dim, borderTop: `1px solid ${COLORS.border}`, background: COLORS.panel2 }}>
+                  {g.label} · {g.rows.length}
+                </div>
+              )}
+              {g.rows.map((r) => (
+                <TradeRow key={r.trade.id} row={r} settings={settings} accountSizes={store.accountSizes}
+                  onOpen={() => onOpen(r.trade.id, openIds)}
+                  onHoldType={(row, v) => store.updateEntry(row.trade, row.entryId, { holdType: v })} />
+              ))}
+            </div>
+          ))}
         </div>
       )}
 
