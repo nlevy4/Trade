@@ -77,7 +77,7 @@ export default function StatsPage({ rows, settings, accounts }) {
                   <td style={td}>{Math.round(r.winRate * 100)}%</td>
                   <td style={{ ...td, color: r.avgR == null ? COLORS.dim : pnlColor(r.avgR) }}>{rMult(r.avgR)}</td>
                   <td style={{ ...td, color: pnlColor(r.totalPnl), fontWeight: 700 }}>{money(r.totalPnl)}</td>
-                  <td style={td}>{r.avgHold < 0.05 ? 'same day' : `${r.avgHold.toFixed(1)}d`}</td>
+                  <td style={td}>{r.avgHold < 0.05 ? '0DTE' : `${r.avgHold.toFixed(1)}d`}</td>
                 </tr>
               ))}
             </tbody>

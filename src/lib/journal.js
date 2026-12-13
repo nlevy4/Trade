@@ -375,7 +375,7 @@ export function defaultLists() {
       '5M': ['ORB', 'TTF', '9 EMA Bounce', '21 EMA Bounce', '50 EMA Bounce', '200 EMA Bounce', 'VWAP Bounce', 'Flag Break'],
       '15M': ['Pivot', 'ORB'],
       '30M': ['Pivot', 'ORB'],
-      Other: ['VWAP Bounce', 'PDH/L Break', 'Through VWAP', 'LOD/HOD Break', 'No Trigger', 'N/A'],
+      Other: ['Gamble', 'VWAP Bounce', 'PDH/L Break', 'Through VWAP', 'LOD/HOD Break', 'No Trigger', 'N/A'],
     })),
     tags: items('tags', ['Option flow', 'High daily RS', 'Anticipation', 'Intuition', 'High daily RW', 'Day trade']),
     mistakes: items('mistakes', [
@@ -391,7 +391,10 @@ const OVEREXTENSION_SETUPS = [
   { id: 'setups:overextension-reversal', label: 'Overextension reversal', type: 'combo', standalone: true, hidden: false },
   { id: 'setups:overextension-short', label: 'Overextension short', type: 'combo', standalone: true, hidden: false },
 ];
-const SETTINGS_VERSION = 6;
+const SETTINGS_VERSION = 7;
+// v7: "Gamble" day-trade entry tactic (no timeframe).
+const GAMBLE = { id: 'tactics:other:gamble', label: 'Gamble', group: 'Other', hidden: false, scope: 'day' };
+const addGamble = (lists) => ({ ...lists, tactics: addMissing(lists.tactics, GAMBLE) });
 // v6: the overextension setups sit in Action + Level (the "Other" row) as
 // one-tap setups instead of under Pattern.
 const OVEREXT_IDS = ['setups:overextension-reversal', 'setups:overextension-short'];
@@ -403,6 +406,7 @@ function withTacticScope(tactics) {
     if (t.group === '1M' && DAY_BOUNCES.includes(t.label)) return { ...t, scope: 'day' };
     if (t.group === '5M' && BOTH_5M.includes(t.label)) return { ...t, scope: 'both' };
     if (t.group === '5M' && DAY_BOUNCES.includes(t.label)) return { ...t, scope: 'day' };
+    if (t.group === 'Other' && t.label === 'Gamble') return { ...t, scope: 'day' };
     return t;
   });
 }
@@ -473,6 +477,7 @@ export function mergeSettings(stored) {
   if (s.lists && !(s.version >= 4)) lists = upgradeV4(lists, defaults);
   if (!hasList('tactics') || !(s.version >= 5)) lists = renameTouch(lists);
   if (s.lists && !(s.version >= 6)) lists = moveOverextension(lists);
+  if (s.lists && !(s.version >= 7)) lists = addGamble(lists);
   return { version: SETTINGS_VERSION, skipBefore: s.skipBefore || null, lists };
 }
 

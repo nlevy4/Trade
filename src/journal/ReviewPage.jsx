@@ -167,7 +167,7 @@ function SetupPicker({ settings, values = [], onChange, onAddItem, onEditSetups,
 function TacticPicker({ settings, value, onPick, onAddItem, style = 'swing' }) {
   const [query, setQuery] = useState('');
   const q = query.trim().toLowerCase();
-  const groups = style === 'day' ? ['1M', '5M'] : LIST_META.tactics.groups;
+  const groups = style === 'day' ? ['1M', '5M', 'Other'] : LIST_META.tactics.groups;
   const all = visible(settings.lists.tactics).filter((t) => tacticFor(t, style) && (!q || itemLabel('tactics', t).toLowerCase().includes(q)));
   const current = value ? findItem(settings, 'tactics', value) : null;
   return (

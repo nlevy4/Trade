@@ -13,7 +13,7 @@ export const price = (v) => (v == null || !Number.isFinite(v) ? '-' : v.toLocale
 export const pct = (v, digits = 1) => (v == null || !Number.isFinite(v) ? '-' : `${v >= 0 ? '+' : ''}${(v * 100).toFixed(digits)}%`);
 export const rMult = (v) => (v == null || !Number.isFinite(v) ? '-' : `${v >= 0 ? '+' : ''}${v.toFixed(2)}R`);
 export const pnlColor = (v) => (v > 0 ? COLORS.green : v < 0 ? COLORS.red : COLORS.muted);
-export const holdLabel = (days) => (days === 0 ? 'Same day' : `${days}d`);
+export const holdLabel = (days) => (days === 0 ? '0DTE' : `${days}d`);
 export const fmtDay = (iso) => new Date(iso + 'T12:00:00').toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' });
 export const fmtShort = (iso) => (iso ? new Date(iso + 'T12:00:00').toLocaleDateString('en-US', { month: 'numeric', day: 'numeric', year: '2-digit' }) : '-');
 export const accountName = (a) => a || 'Robinhood';
