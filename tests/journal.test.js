@@ -167,6 +167,15 @@ describe('re-importing keeps journal entries', () => {
 
 describe('choice list upgrade (v2)', () => {
   const labels = (s, list) => s.lists[list].map((i) => (i.group ? `${i.group} ${i.label}` : i.label));
+  it('saved v2 lists get the overextension setups once, after the user’s own', () => {
+    const v2 = mergeSettings(null);
+    v2.version = 2;
+    v2.lists = { ...v2.lists, setups: [{ id: 'setups:mine', label: 'Mine', type: 'pattern', hidden: false }] };
+    const up = mergeSettings(v2);
+    expect(up.lists.setups.map((x) => x.label)).toEqual(['Mine', 'Overextension reversal', 'Overextension short']);
+    const removed = { ...up, lists: { ...up.lists, setups: [up.lists.setups[0]] } };
+    expect(mergeSettings(removed).lists.setups.map((x) => x.label)).toEqual(['Mine']);
+  });
   it('new installs get the trimmed defaults', () => {
     const s = mergeSettings(null);
     expect(labels(s, 'levels').filter((l) => l.startsWith('Daily'))).toEqual(['Daily 9 EMA', 'Daily 21 EMA', 'Daily 50 EMA', 'Daily 200 EMA']);
@@ -185,7 +194,8 @@ describe('choice list upgrade (v2)', () => {
       tactics: v1.lists.tactics.filter((t) => t.label !== 'TTF'),
       setups: v1.lists.setups.filter((t) => t.label !== 'Day trade scalp') };
     const up = mergeSettings(v1);
-    expect(up.version).toBe(2);
+    expect(up.version).toBe(3);
+    expect(up.lists.setups.filter((x) => /^Overextension (reversal|short)$/.test(x.label)).map((x) => x.type)).toEqual(['pattern', 'pattern']);
     const l = labels(up, 'levels');
     expect(l).toEqual(expect.arrayContaining(['Daily 50 EMA', 'Daily 200 EMA', 'Other My level', 'Other 8 EMA ATR extension']));
     expect(l.some((x) => /4 EMA|SMA|AVWAP/.test(x))).toBe(false);
@@ -252,7 +262,7 @@ describe('review status, risk and R', () => {
 describe('choices and stats', () => {
   it('fills missing lists with defaults and builds combo setups', () => {
     const s = mergeSettings(null);
-    expect(s.lists.setups.map((i) => i.label)).toEqual(['Pennant or flag breakout', 'Day trade scalp', 'No setup']);
+    expect(s.lists.setups.map((i) => i.label)).toEqual(['Pennant or flag breakout', 'Overextension reversal', 'Overextension short', 'Day trade scalp', 'No setup']);
     const bounce = findItem(s, 'actions', 'actions:bounce');
     const ema9 = s.lists.levels.find((l) => l.label === '9 EMA');
     expect(comboSetup(bounce, ema9).label).toBe('9 EMA bounce');

@@ -1,11 +1,11 @@
 // Journal list: open positions pinned on top, then closed trades grouped by
 // the day they closed (newest first), with filters and day notes.
 import { useMemo, useState } from 'react';
-import { AlertCircle, StickyNote } from 'lucide-react';
+import { AlertCircle, ChevronDown, ChevronRight, StickyNote } from 'lucide-react';
 import { COLORS, MONO } from '../theme.js';
 import { HOLD_TYPES, findItem, holdTypeOf, itemLabel, riskOf } from '../lib/journal.js';
 import {
-  Btn, Chip, DraftText, HoldPicker, HoldTag, StatusBadge, accountName, fmtDay, inputStyle, money, panel, pct, pnlColor,
+  Btn, Chip, DraftText, HOLD_COLORS, HoldMenu, HoldTag, StatusBadge, accountName, fmtDay, inputStyle, money, panel, pct, pnlColor,
   price, rMult, sectionLabel, sideLabel,
 } from './ui.jsx';
 
@@ -44,15 +44,15 @@ function TradeRow({ row, settings, accountSizes, onOpen, onHoldType }) {
       style={{ display: 'grid', gridTemplateColumns: GRID, gap: 10, alignItems: 'center', padding: '8px 12px', borderTop: `1px solid ${COLORS.border}`, cursor: 'pointer', fontSize: 12.5 }}
       onMouseEnter={(e) => { e.currentTarget.style.background = COLORS.panel2; }}
       onMouseLeave={(e) => { e.currentTarget.style.background = 'none'; }}>
-      <div style={{ minWidth: 0 }}>
-        <div style={{ fontWeight: 700, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={trade.label}>{trade.label}</div>
-        <div style={{ fontSize: 11, color: COLORS.dim }}>
-          {sideLabel(trade)} · {accountName(trade.account)}{isOpen ? ` · ${trade.openQty} open` : ''}
+      <div style={{ minWidth: 0, display: 'flex', alignItems: 'center', gap: 6 }}>
+        <div style={{ minWidth: 0, flex: 1 }}>
+          <div style={{ fontWeight: 700, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={trade.label}>{trade.label}</div>
+          <div style={{ fontSize: 11, color: COLORS.dim }}>
+            {sideLabel(trade)} · {accountName(trade.account)}{isOpen ? ` · ${trade.openQty} open` : ''}
+          </div>
+          {!isOpen && holdTypeOf(entry) && <div style={{ marginTop: 4 }}><HoldTag value={holdTypeOf(entry)} types={HOLD_TYPES} /></div>}
         </div>
-        {isOpen && onHoldType && (
-          <div style={{ marginTop: 4 }}><HoldPicker value={holdTypeOf(entry)} types={HOLD_TYPES} onChange={(v) => onHoldType(row, v)} /></div>
-        )}
-        {!isOpen && holdTypeOf(entry) && <div style={{ marginTop: 4 }}><HoldTag value={holdTypeOf(entry)} types={HOLD_TYPES} /></div>}
+        {isOpen && onHoldType && <HoldMenu value={holdTypeOf(entry)} types={HOLD_TYPES} onChange={(v) => onHoldType(row, v)} />}
       </div>
       <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap', minWidth: 0 }}>
         {setups.length ? setups.map((s) => <Chip key={s.id}>{s.label}</Chip>) : <span style={{ color: COLORS.dim }}>-</span>}
@@ -112,6 +112,82 @@ function DayGroup({ day, rows, note, onNote, settings, accountSizes, onOpenRow }
   );
 }
 
+// Open positions as a compact tabbed strip: Active trades get full rows (the
+// day-to-day focus); long-term and bag holds are small tiles so they don't
+// push the journal down. Tab and collapsed state are remembered.
+const OPEN_UI_KEY = 'journal-open-ui';
+const readOpenUi = () => { try { return JSON.parse(localStorage.getItem(OPEN_UI_KEY)) || {}; } catch { return {}; } };
+
+function HoldTile({ row, color, onOpen, onHoldType }) {
+  const { trade, entry } = row;
+  return (
+    <div role="button" onClick={onOpen} title={`${trade.label} · opened ${trade.openDate}`}
+      style={{ display: 'flex', alignItems: 'center', gap: 6, background: COLORS.bg, border: `1px solid ${COLORS.border}`, borderLeft: `3px solid ${color}`, borderRadius: 7, padding: '6px 6px 6px 9px', cursor: 'pointer', minWidth: 0 }}
+      onMouseEnter={(e) => { e.currentTarget.style.background = COLORS.panel2; }}
+      onMouseLeave={(e) => { e.currentTarget.style.background = COLORS.bg; }}>
+      <div style={{ minWidth: 0, flex: 1 }}>
+        <div style={{ fontWeight: 700, fontSize: 12.5, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{trade.label}</div>
+        <div style={{ fontSize: 10.5, color: COLORS.dim, fontFamily: MONO, whiteSpace: 'nowrap' }}>
+          {trade.openQty} · {trade.holdDays}d{trade.account ? ` · ${accountName(trade.account)}` : ''}
+        </div>
+      </div>
+      <HoldMenu value={holdTypeOf(entry)} types={HOLD_TYPES} onChange={(v) => onHoldType(row, v)} />
+    </div>
+  );
+}
+
+function OpenPositions({ groups, total, settings, accountSizes, onOpenRow, onHoldType }) {
+  const [ui, setUi] = useState(readOpenUi);
+  const update = (patch) => {
+    const next = { ...ui, ...patch };
+    setUi(next);
+    try { localStorage.setItem(OPEN_UI_KEY, JSON.stringify(next)); } catch { /* just a view preference */ }
+  };
+  // Default to the first tab that has positions.
+  const tabId = groups.some((g) => (g.id || 'active') === ui.tab && g.rows.length) ? ui.tab : (groups.find((g) => g.rows.length).id || 'active');
+  const current = groups.find((g) => (g.id || 'active') === tabId);
+  const collapsed = !!ui.collapsed;
+  const color = (g) => (g.id ? HOLD_COLORS[g.id] : COLORS.text);
+  return (
+    <div style={{ ...panel, marginBottom: 18, overflow: 'visible' }}>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '8px 10px', flexWrap: 'wrap' }}>
+        <button onClick={() => update({ collapsed: !collapsed })} title={collapsed ? 'Show open positions' : 'Hide open positions'}
+          style={{ background: 'none', border: 'none', color: COLORS.dim, cursor: 'pointer', padding: 0, display: 'flex', alignItems: 'center', gap: 6 }}>
+          {collapsed ? <ChevronRight size={14} /> : <ChevronDown size={14} />}
+          <span style={sectionLabel}>Open</span>
+          <span style={{ fontFamily: MONO, fontSize: 11.5, color: COLORS.muted }}>{total}</span>
+        </button>
+        <div style={{ display: 'inline-flex', background: COLORS.bg, border: `1px solid ${COLORS.border}`, borderRadius: 8, padding: 2, gap: 2 }}>
+          {groups.map((g) => {
+            const id = g.id || 'active';
+            const on = !collapsed && id === tabId;
+            const empty = !g.rows.length;
+            return (
+              <button key={id} disabled={empty} onClick={() => update({ tab: id, collapsed: false })}
+                style={{ display: 'flex', alignItems: 'center', gap: 6, background: on ? COLORS.panel2 : 'none', border: 'none', borderRadius: 6, padding: '4px 10px', fontSize: 12, fontWeight: on ? 700 : 500, color: empty ? COLORS.dim : on ? COLORS.text : COLORS.muted, cursor: empty ? 'default' : 'pointer', opacity: empty ? 0.5 : 1 }}>
+                <span style={{ width: 7, height: 7, borderRadius: '50%', background: color(g), opacity: g.id ? 1 : 0.6 }} />
+                {g.id ? g.label : 'Active'}
+                <span style={{ fontFamily: MONO, fontSize: 11, color: COLORS.dim }}>{g.rows.length}</span>
+              </button>
+            );
+          })}
+        </div>
+      </div>
+      {!collapsed && current && (current.id ? (
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(150px, 1fr))', gap: 6, padding: '2px 10px 10px' }}>
+          {current.rows.map((r) => <HoldTile key={r.trade.id} row={r} color={color(current)} onOpen={() => onOpenRow(r)} onHoldType={onHoldType} />)}
+        </div>
+      ) : (
+        <div>
+          {current.rows.map((r) => (
+            <TradeRow key={r.trade.id} row={r} settings={settings} accountSizes={accountSizes} onOpen={() => onOpenRow(r)} onHoldType={onHoldType} />
+          ))}
+        </div>
+      ))}
+    </div>
+  );
+}
+
 const firstOfMonth = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-01`; };
 
 export default function JournalList({ rows, settings, store, accounts, filters, setFilters, onOpen, onEditChoices }) {
@@ -137,7 +213,7 @@ export default function JournalList({ rows, settings, store, accounts, filters, 
   const openGroups = useMemo(() => {
     const groups = [{ id: null, label: 'Active trades', rows: [] }, ...HOLD_TYPES.map((h) => ({ ...h, rows: [] }))];
     for (const r of open) groups.find((g) => g.id === holdTypeOf(r.entry)).rows.push(r);
-    return groups.filter((g) => g.rows.length);
+    return groups;
   }, [open]);
   const openIds = useMemo(() => openGroups.flatMap((g) => g.rows.map((r) => r.trade.id)), [openGroups]);
   const set = (patch) => { setFilters({ ...filters, ...patch }); setDaysShown(DAYS_PER_PAGE); };
@@ -195,28 +271,9 @@ export default function JournalList({ rows, settings, store, accounts, filters, 
       </div>
 
       {open.length > 0 && (
-        <div style={{ ...panel, marginBottom: 18, overflow: 'hidden' }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '10px 12px', flexWrap: 'wrap' }}>
-            <span style={sectionLabel}>Open positions</span>
-            <span style={{ fontSize: 11.5, color: COLORS.dim }}>
-              {open.length} open{openGroups.filter((g) => g.id).map((g) => ` · ${g.rows.length} ${g.label.toLowerCase()}`).join('')}
-            </span>
-          </div>
-          {openGroups.map((g) => (
-            <div key={g.id || 'active'}>
-              {openGroups.length > 1 && (
-                <div style={{ padding: '6px 12px', fontSize: 11, color: COLORS.dim, borderTop: `1px solid ${COLORS.border}`, background: COLORS.panel2 }}>
-                  {g.label} · {g.rows.length}
-                </div>
-              )}
-              {g.rows.map((r) => (
-                <TradeRow key={r.trade.id} row={r} settings={settings} accountSizes={store.accountSizes}
-                  onOpen={() => onOpen(r.trade.id, openIds)}
-                  onHoldType={(row, v) => store.updateEntry(row.trade, row.entryId, { holdType: v })} />
-              ))}
-            </div>
-          ))}
-        </div>
+        <OpenPositions groups={openGroups} total={open.length} settings={settings} accountSizes={store.accountSizes}
+          onOpenRow={(r) => onOpen(r.trade.id, openIds)}
+          onHoldType={(row, v) => store.updateEntry(row.trade, row.entryId, { holdType: v })} />
       )}
 
       {days.length === 0 ? (

@@ -351,6 +351,7 @@ export function defaultLists() {
     }),
     setups: [
       { id: 'setups:pennant-or-flag-breakout', label: 'Pennant or flag breakout', type: 'pattern', hidden: false },
+      ...OVEREXTENSION_SETUPS,
       DAY_TRADE_SCALP,
       { id: 'setups:no-setup', label: 'No setup', type: 'none', hidden: false },
     ],
@@ -370,18 +371,26 @@ export function defaultLists() {
 }
 
 const DAY_TRADE_SCALP = { id: 'setups:day-trade-scalp', label: 'Day trade scalp', type: 'daytrade', hidden: false };
-const SETTINGS_VERSION = 2;
+const OVEREXTENSION_SETUPS = [
+  { id: 'setups:overextension-reversal', label: 'Overextension reversal', type: 'pattern', hidden: false },
+  { id: 'setups:overextension-short', label: 'Overextension short', type: 'pattern', hidden: false },
+];
+const SETTINGS_VERSION = 3;
 
 // v1 → v2: trim the setup levels (no 4 EMA / SMAs / AVWAPs / SMA ATR
 // extension; 50 EMA and 200 EMA instead), add the "Day trade scalp" setup and
 // the 5M TTF entry tactic. Only touches the lists, and only once.
 const DROPPED_LEVEL = (l) => l.group === 'AVWAP' || /^(4 EMA|50 SMA|100 SMA|200 SMA)$/i.test(l.label) || /SMA ATR extension/i.test(l.label);
+const addMissing = (list, item, after) => {
+  if (list.some((i) => i.id === item.id || (i.label.toLowerCase() === item.label.toLowerCase() && i.group === item.group))) return list;
+  const at = after ? list.findIndex(after) : -1;
+  return at < 0 ? [...list, item] : [...list.slice(0, at + 1), item, ...list.slice(at + 1)];
+};
+// v2 → v3: add the two overextension setups.
+function upgradeV3(lists) {
+  return { ...lists, setups: OVEREXTENSION_SETUPS.reduce((l, item) => addMissing(l, item), lists.setups) };
+}
 function upgradeV2(lists, defaults) {
-  const addMissing = (list, item, after) => {
-    if (list.some((i) => i.id === item.id || (i.label.toLowerCase() === item.label.toLowerCase() && i.group === item.group))) return list;
-    const at = after ? list.findIndex(after) : -1;
-    return at < 0 ? [...list, item] : [...list.slice(0, at + 1), item, ...list.slice(at + 1)];
-  };
   const level = (label) => defaults.levels.find((l) => l.label === label);
   let levels = lists.levels.filter((l) => !DROPPED_LEVEL(l));
   levels = addMissing(levels, level('50 EMA'), (l) => l.group === 'Daily' && l.label === '21 EMA');
@@ -402,6 +411,7 @@ export function mergeSettings(stored) {
   let lists = {};
   for (const name of Object.keys(LIST_META)) lists[name] = Array.isArray(s.lists && s.lists[name]) ? s.lists[name] : defaults[name];
   if (s.lists && !(s.version >= 2)) lists = upgradeV2(lists, defaults);
+  if (s.lists && !(s.version >= 3)) lists = upgradeV3(lists);
   return { version: SETTINGS_VERSION, skipBefore: s.skipBefore || null, lists };
 }
 

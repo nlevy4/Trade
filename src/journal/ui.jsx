@@ -1,5 +1,6 @@
 // Small shared building blocks for the journal screens.
 import { useEffect, useRef, useState } from 'react';
+import { MoreHorizontal } from 'lucide-react';
 import { COLORS, MONO, SANS } from '../theme.js';
 
 export const money = (v) => {
@@ -125,7 +126,7 @@ export function DraftText({ value, onSave, placeholder, rows = 3, multiline = tr
   return multiline ? <textarea rows={rows} {...common} style={{ ...common.style, resize: 'vertical', lineHeight: 1.5 }} /> : <input {...common} />;
 }
 
-const HOLD_COLORS = { long_term: '#60A5FA', bag_hold: '#F0506E' };
+export const HOLD_COLORS = { long_term: '#60A5FA', bag_hold: '#F0506E' };
 
 // Two small toggle chips: Long term / Bag hold (click again to clear).
 // Stops the click from also opening the row it sits in.
@@ -151,4 +152,43 @@ export function HoldTag({ value, types }) {
   if (!h) return null;
   const c = HOLD_COLORS[h.id];
   return <span style={{ border: `1px solid ${c}`, color: c, borderRadius: 999, padding: '0 7px', fontSize: 10.5, fontWeight: 700, lineHeight: '16px', whiteSpace: 'nowrap' }}>{h.label}</span>;
+}
+
+// Compact "⋯" menu to move an open position between Active / Long term /
+// Bag hold. Clicks don't reach the row underneath.
+export function HoldMenu({ value, onChange, types }) {
+  const [open, setOpen] = useState(false);
+  const ref = useRef(null);
+  useEffect(() => {
+    if (!open) return undefined;
+    const close = (e) => { if (ref.current && !ref.current.contains(e.target)) setOpen(false); };
+    document.addEventListener('mousedown', close);
+    return () => document.removeEventListener('mousedown', close);
+  }, [open]);
+  const options = [{ id: null, label: 'Active trade' }, ...types];
+  return (
+    <span ref={ref} style={{ position: 'relative', display: 'inline-flex' }} onClick={(e) => e.stopPropagation()}>
+      <button onClick={() => setOpen((v) => !v)} title="Move to Active / Long term / Bag hold" aria-label="Hold type"
+        style={{ background: open ? COLORS.panel2 : 'none', border: `1px solid ${open ? COLORS.border : 'transparent'}`, borderRadius: 6, color: COLORS.dim, cursor: 'pointer', padding: '1px 4px', display: 'flex' }}>
+        <MoreHorizontal size={14} />
+      </button>
+      {open && (
+        <div style={{ position: 'absolute', top: '100%', right: 0, marginTop: 4, zIndex: 20, background: COLORS.panel, border: `1px solid ${COLORS.border}`, borderRadius: 8, padding: 4, minWidth: 140, boxShadow: '0 8px 24px rgba(0,0,0,0.45)' }}>
+          <div style={{ fontSize: 10, color: COLORS.dim, textTransform: 'uppercase', letterSpacing: 0.5, padding: '4px 8px' }}>Move to</div>
+          {options.map((o) => {
+            const active = (value || null) === o.id;
+            const c = o.id ? HOLD_COLORS[o.id] : COLORS.text;
+            return (
+              <button key={o.id || 'active'} onClick={() => { setOpen(false); if (!active) onChange(o.id); }}
+                style={{ display: 'flex', alignItems: 'center', gap: 8, width: '100%', background: active ? COLORS.panel2 : 'none', border: 'none', borderRadius: 5, color: COLORS.text, cursor: 'pointer', padding: '6px 8px', fontSize: 12, fontFamily: SANS, textAlign: 'left' }}>
+                <span style={{ width: 7, height: 7, borderRadius: '50%', background: c }} />
+                {o.label}
+                {active && <span style={{ marginLeft: 'auto', color: COLORS.dim, fontSize: 11 }}>✓</span>}
+              </button>
+            );
+          })}
+        </div>
+      )}
+    </span>
+  );
 }
