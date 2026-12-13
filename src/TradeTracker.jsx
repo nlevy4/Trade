@@ -968,8 +968,9 @@ export default function TradeTracker() {
       if (t.source === 'schwab') {
         const f = t.fills[0];
         m.set(`sw:${t.symbol}|${t.openDate}|${t.closeDate || ''}|${f ? f.price : ''}`, t.id);
-      } else {
-        for (const f of t.fills) if ((f.kind === 'open' || f.kind === 'add') && f.idx != null) m.set(`rh:${f.idx}`, t.id);
+      } else if (t.isLot) {
+        // Each sold lot is one Dashboard row (or two legs of a spread).
+        for (const leg of t.isSpread ? t.legs : [t]) if (leg.legKey) m.set(`rh:${leg.legKey}`, t.id);
       }
     }
     return m;
@@ -977,7 +978,7 @@ export default function TradeTracker() {
   const journalRowFor = useCallback((t) => {
     const id = activeAccount === 'schwab'
       ? journalIndex.get(`sw:${t.symbol}|${t.openDate}|${t.closeDate || ''}|${t.buyPrice}`)
-      : t.legs && t.legs[1] ? journalIndex.get(`rh:${t.legs[1].idx}`) : undefined;
+      : t.legs && t.legs[1] ? journalIndex.get(`rh:${t.legs[0].idx}:${t.legs[1].idx}`) : undefined;
     const row = id && journalRowById.get(id);
     return row && row.status !== 'old' ? row : null;
   }, [activeAccount, journalIndex, journalRowById]);

@@ -11,7 +11,7 @@ const build = (rhTrades, extra = {}) => buildJournalTrades({ rhTrades, today: TO
 const realizedTotal = (rh) => computeRealized(rh).realized.reduce((s, r) => s + r.pnl, 0);
 const sum = (trades) => trades.reduce((s, t) => s + t.pnl, 0);
 
-describe('trades: one position from open to flat', () => {
+describe('trades: each sold tax lot is a closed trade; open holdings are one position', () => {
   it('scale-in: several buys then one sell is one trade', () => {
     const rh = [T('2026-11-02', 'CRM', 'buy', 3, 156), T('2026-11-03', 'CRM', 'buy', 1, 131), T('2026-11-04', 'CRM', 'buy', 6, 85), T('2026-11-05', 'CRM', 'sell', 10, 100)];
     const [t, ...rest] = build(rh);
@@ -24,16 +24,47 @@ describe('trades: one position from open to flat', () => {
     expect(t.pnl).toBeCloseTo(realizedTotal(rh));
   });
 
-  it('scale-out: one buy and several sells is one trade; open until the last sell', () => {
+  it('scale-out: each sell is its own closed trade; what is left stays one open position', () => {
     const rh = [T('2026-11-02', 'NVDA', 'buy', 10, 180), T('2026-11-03', 'NVDA', 'sell', 4, 190), T('2026-11-06', 'NVDA', 'sell', 6, 200)];
-    const [t] = build(rh);
-    expect(build(rh)).toHaveLength(1);
-    expect(t.fills.map((f) => f.kind)).toEqual(['open', 'reduce', 'close']);
-    expect(t.avgExit).toBeCloseTo((4 * 190 + 6 * 200) / 10);
-    expect(t.pnl).toBeCloseTo(40 + 120);
+    const trades = build(rh);
+    expect(trades.map((t) => [t.status, t.totalQty, t.closeDate, Math.round(t.pnl)])).toEqual([
+      ['closed', 4, '2026-11-03', 40], ['closed', 6, '2026-11-06', 120]]);
+    expect(trades[0].fills.map((f) => f.kind)).toEqual(['open', 'close']);
+    expect(new Set(trades.map((t) => t.id)).size).toBe(2);
 
-    const [partial] = build(rh.slice(0, 2));
-    expect(partial).toMatchObject({ status: 'open', openQty: 6, pnl: 40 });
+    const partial = build(rh.slice(0, 2));
+    expect(partial.map((t) => [t.status, t.totalQty])).toEqual([['open', 10], ['closed', 4]]);
+    expect(partial[0]).toMatchObject({ openQty: 6 });
+    expect(partial[1].parentId).toBe(partial[0].id);
+  });
+
+  it('sold in tax lots: the CRM-style scale in/out splits into one trade per sale', () => {
+    const rh = [
+      T('2026-11-12', 'X', 'buy', 2, 163.87), T('2026-11-20', 'X', 'buy', 2, 140.01), T('2026-11-24', 'X', 'sell', 2, 152.21),
+      T('2026-11-24', 'X', 'buy', 1, 152.32), T('2026-11-24', 'X', 'sell', 2, 151.98), T('2026-11-25', 'X', 'buy', 4, 148.11),
+      T('2026-12-02', 'X', 'sell', 2, 152.01), T('2026-12-02', 'X', 'sell', 2, 149.69), T('2026-12-03', 'X', 'buy', 1, 150.32),
+      T('2026-12-03', 'X', 'sell', 2, 149.62),
+    ];
+    const trades = build(rh);
+    expect(trades.every((t) => t.status === 'closed' && t.isLot)).toBe(true);
+    expect(trades.length).toBe(computeRealized(rh).realized.length);
+    expect(trades.length).toBeGreaterThan(1);
+    expect(sum(trades)).toBeCloseTo(realizedTotal(rh));
+    // all came from one position, so they share a parent
+    expect(new Set(trades.map((t) => t.parentId)).size).toBe(1);
+  });
+
+  it('a lot with no review of its own shows its position’s review until edited', () => {
+    const rh = [T('2026-11-02', 'NVDA', 'buy', 10, 180), T('2026-11-03', 'NVDA', 'sell', 4, 190), T('2026-11-06', 'NVDA', 'sell', 6, 200)];
+    const [lotA, lotB] = build(rh);
+    const parentId = lotA.parentId;
+    const journal = { [parentId]: { _key: lotA.parentKey, grade: 'B', setups: ['setups:no-setup'], status: 'reviewed' } };
+    const links = linkEntries([lotA, lotB], journal);
+    expect(links.get(lotA.id)).toMatchObject({ entryId: parentId, inherited: true, entry: { grade: 'B' } });
+    const next = saveEntryPatch(journal, lotA, parentId, { grade: 'A' });
+    expect(next[parentId].grade).toBe('B');
+    expect(next[lotA.id]).toMatchObject({ grade: 'A', status: 'reviewed' });
+    expect(linkEntries([lotA, lotB], next).get(lotB.id).entry.grade).toBe('B');
   });
 
   it('short: sell first, buy back, P&L is entry minus exit', () => {
@@ -383,9 +414,10 @@ describe('choices and stats', () => {
       T('2026-11-02', 'A', 'buy', 10, 100), T('2026-11-04', 'A', 'sell', 10, 110),
       T('2026-11-02', 'B', 'buy', 10, 100), T('2026-11-02', 'B', 'sell', 10, 95),
     ]);
+    const a = trades.find((t) => t.symbol === 'A'), b = trades.find((t) => t.symbol === 'B');
     const rows = [
-      { trade: trades[0], entry: { setups: ['setups:no-setup'], initialStop: 95 } },
-      { trade: trades[1], entry: { setups: ['setups:no-setup', 'setups:pennant-or-flag-breakout'], initialStop: 97.5 } },
+      { trade: a, entry: { setups: ['setups:no-setup'], initialStop: 95 } },
+      { trade: b, entry: { setups: ['setups:no-setup', 'setups:pennant-or-flag-breakout'], initialStop: 97.5 } },
     ];
     const bySetup = statsBy(rows, 'setups', settings);
     expect(bySetup[0]).toMatchObject({ label: 'No setup', count: 2, winRate: 0.5, totalPnl: 50, avgHold: 1 });

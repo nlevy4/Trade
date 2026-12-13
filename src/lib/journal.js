@@ -1,5 +1,6 @@
-// Trade journal: turns raw transactions into "trades" (one position from open
-// to flat), links them to journal entries, and computes risk / R / stats.
+// Trade journal: turns raw transactions into "trades" — each sale of a tax
+// lot is a closed trade; what's still held is one open position per symbol —
+// links them to journal entries, and computes risk / R / stats.
 // Pure functions only — no React, no storage — so it's all unit-testable.
 import { computeRealized, parseOptionSymbol } from './trades.js';
 
@@ -149,9 +150,53 @@ export function buildRobinhoodTrades(rawTrades, today, realizedRows) {
     };
     finish(t, today);
     Object.assign(t, identity(t.account, t.symbol, t.openDate, wavg(firstDay), t.totalQty));
+    t._ep = ep;
     return t;
   });
-  return groupVerticalSpreads(trades, today);
+
+  // Positions (open → flat, spreads paired). Only the open ones are journal
+  // trades; closed ones are kept as "parents" so the lots they were sold in
+  // can fall back to a review written for the whole position.
+  const positions = assignIds(groupVerticalSpreads(trades, today));
+  const positionOf = new Map();
+  for (const p of positions) for (const leg of p.isSpread ? p.legs : [p]) positionOf.set(leg._ep, p);
+
+  // Closed trades = tax lots: one per realized row (each sell and the lot(s)
+  // it closed — the same rows the Dashboard shows).
+  const lots = realized.map((r) => {
+    const legs = r.legs || [];
+    const byIdx = (role) => {
+      const m = new Map();
+      for (const l of legs) if (l.role === role) m.set(l.idx, (m.get(l.idx) || 0) + l.qty);
+      return [...m.entries()].map(([idx, qty]) => {
+        const raw = rawTrades[idx] || {};
+        const fees = Number(raw.fees) && raw.qty ? (Number(raw.fees) * qty) / raw.qty : 0;
+        return { idx, date: raw.date, side: raw.side, price: raw.price, qty, fees };
+      }).sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
+    };
+    const opens = byIdx('open').map((f, i) => ({ ...f, kind: i ? 'add' : 'open' }));
+    const closes = byIdx('close').map((f) => ({ ...f, kind: 'close' }));
+    const info = contractInfo(r.symbol);
+    const parent = positionOf.get(opens.length ? openedBy[opens[0].idx] : null) || null;
+    const t = {
+      source: 'robinhood', account: r.account || '', symbol: r.symbol, ...info,
+      side: r.isShort ? 'short' : 'long', status: 'closed',
+      openDate: r.openDate, closeDate: r.closeDate,
+      fills: [...opens, ...closes], pnl: r.pnl, openQty: 0, totalQty: r.qty,
+      isLot: true, parentId: parent ? parent.id : null, parentKey: parent ? parent.key : null,
+      legKey: legs.length >= 2 ? `${legs[0].idx}:${legs[1].idx}` : null,
+    };
+    finish(t, today);
+    const firstDay = opens.filter((f) => f.date === t.openDate);
+    Object.assign(t, identity(t.account, t.symbol, t.openDate, wavg(firstDay), t.totalQty));
+    return t;
+  });
+  const lotTrades = groupVerticalSpreads(lots, today).map((t) => (t.isSpread
+    ? Object.assign(t, { isLot: true, parentId: t.legs[0].parentId, parentKey: t.legs[0].parentKey })
+    : t));
+
+  return [...positions.filter((p) => p.status === 'open'), ...lotTrades]
+    .sort((a, b) => (a.openDate < b.openDate ? -1 : a.openDate > b.openDate ? 1 : 0));
 }
 
 // ── Vertical spreads ─────────────────────────────────────────────────────────
@@ -262,8 +307,19 @@ export function linkEntries(trades, journal) {
   for (const [entryId, entry] of Object.entries(journal || {})) {
     if (!ids.has(entryId) && entry && entry._key && !orphansByKey.has(entry._key)) orphansByKey.set(entry._key, entryId);
   }
+  let byKey = null; // _key → entryId, for parents whose id has moved
   for (const t of trades) {
     if (journal && journal[t.id]) { links.set(t.id, { entryId: t.id, entry: journal[t.id] }); continue; }
+    if (t.isLot) {
+      // A sold lot with no review of its own shows its position's review.
+      let pid = t.parentId && journal && journal[t.parentId] ? t.parentId : null;
+      if (!pid && t.parentKey && journal) {
+        if (!byKey) { byKey = new Map(); for (const [id, e] of Object.entries(journal)) if (e && e._key && !byKey.has(e._key)) byKey.set(e._key, id); }
+        pid = byKey.get(t.parentKey) || null;
+      }
+      if (pid) links.set(t.id, { entryId: pid, entry: journal[pid], inherited: true });
+      continue;
+    }
     const orphan = orphansByKey.get(t.key);
     if (orphan) {
       orphansByKey.delete(t.key);
@@ -278,7 +334,9 @@ export function linkEntries(trades, journal) {
 export function saveEntryPatch(journal, trade, linkedEntryId, patch, now = new Date()) {
   const next = { ...(journal || {}) };
   const prev = (linkedEntryId && next[linkedEntryId]) || next[trade.id] || {};
-  if (linkedEntryId && linkedEntryId !== trade.id) delete next[linkedEntryId];
+  // Moved for an open trade that grew; copied (left in place) for a sold lot
+  // using its position's review, since sibling lots may still use it.
+  if (linkedEntryId && linkedEntryId !== trade.id && !trade.isLot) delete next[linkedEntryId];
   next[trade.id] = { ...prev, ...patch, _key: trade.key, updatedAt: now.toISOString() };
   return next;
 }
