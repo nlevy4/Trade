@@ -16,6 +16,13 @@ function ListEditor({ name, settings, store, usage }) {
   const update = (fn) => store.updateSettings((s) => ({ ...s, lists: { ...s.lists, [name]: fn(s.lists[name]) } }));
   const rename = (id, label) => { if (label.trim()) update((list) => list.map((i) => (i.id === id ? { ...i, label: label.trim() } : i))); };
   const toggleHidden = (id) => update((list) => list.map((i) => (i.id === id ? { ...i, hidden: !i.hidden } : i)));
+  const remove = (item) => {
+    const n = usage[item.id] || 0;
+    if (!window.confirm(`Delete “${item.label}”?${n ? `
+
+${n} trade${n === 1 ? '' : 's'} use it and will lose that tag. Use Hide instead to keep it on old trades.` : ''}`)) return;
+    update((list) => list.filter((i) => i.id !== item.id));
+  };
   const add = (label, group) => {
     const extra = name === 'setups' ? { type: (SETUP_TYPES.find((t) => t.label === group) || SETUP_TYPES[1]).id } : meta.groups ? { group } : {};
     update((list) => [...list, newItem(name, label, extra)]);
@@ -34,7 +41,7 @@ function ListEditor({ name, settings, store, usage }) {
       </div>
       {name === 'setups' && (
         <div style={{ fontSize: 11.5, color: COLORS.dim, marginBottom: 10 }}>
-          Action + Level setups (like “9 EMA bounce”) are added from a trade’s review page by picking an action and a level.
+          Action + Level setups (like “9 EMA bounce”) are added from a trade’s review page by picking an action and a level. The overextension setups show in that builder’s Other row.
         </div>
       )}
       {groupsInOrder.map((g) => {
@@ -49,6 +56,7 @@ function ListEditor({ name, settings, store, usage }) {
                   style={{ maxWidth: 280, padding: '4px 8px', opacity: i.hidden ? 0.5 : 1 }} />
                 <span style={{ fontSize: 11, color: COLORS.dim, fontFamily: MONO, minWidth: 54 }}>{usage[i.id] ? `${usage[i.id]} trade${usage[i.id] === 1 ? '' : 's'}` : ''}</span>
                 <Btn small onClick={() => toggleHidden(i.id)}>{i.hidden ? 'Show' : 'Hide'}</Btn>
+                {name === 'setups' && i.type !== 'none' && <Btn small onClick={() => remove(i)} title="Delete this setup">Delete</Btn>}
               </div>
             ))}
           </div>

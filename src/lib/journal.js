@@ -388,10 +388,14 @@ export function defaultLists() {
 
 const DAY_TRADE_SCALP = { id: 'setups:day-trade-scalp', label: 'Day trade scalp', type: 'daytrade', hidden: false };
 const OVEREXTENSION_SETUPS = [
-  { id: 'setups:overextension-reversal', label: 'Overextension reversal', type: 'pattern', hidden: false },
-  { id: 'setups:overextension-short', label: 'Overextension short', type: 'pattern', hidden: false },
+  { id: 'setups:overextension-reversal', label: 'Overextension reversal', type: 'combo', standalone: true, hidden: false },
+  { id: 'setups:overextension-short', label: 'Overextension short', type: 'combo', standalone: true, hidden: false },
 ];
-const SETTINGS_VERSION = 5;
+const SETTINGS_VERSION = 6;
+// v6: the overextension setups sit in Action + Level (the "Other" row) as
+// one-tap setups instead of under Pattern.
+const OVEREXT_IDS = ['setups:overextension-reversal', 'setups:overextension-short'];
+const moveOverextension = (lists) => ({ ...lists, setups: lists.setups.map((x) => (OVEREXT_IDS.includes(x.id) ? { ...x, type: 'combo', standalone: true } : x)) });
 const DAY_BOUNCES = ['9 EMA Bounce', '21 EMA Bounce', '50 EMA Bounce', '200 EMA Bounce', 'VWAP Bounce'];
 const BOTH_5M = ['ORB', 'TTF', '9 EMA Bounce', '21 EMA Bounce'];
 function withTacticScope(tactics) {
@@ -468,6 +472,7 @@ export function mergeSettings(stored) {
   if (s.lists && !(s.version >= 3)) lists = upgradeV3(lists);
   if (s.lists && !(s.version >= 4)) lists = upgradeV4(lists, defaults);
   if (!hasList('tactics') || !(s.version >= 5)) lists = renameTouch(lists);
+  if (s.lists && !(s.version >= 6)) lists = moveOverextension(lists);
   return { version: SETTINGS_VERSION, skipBefore: s.skipBefore || null, lists };
 }
 

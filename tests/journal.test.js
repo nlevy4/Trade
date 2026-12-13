@@ -176,6 +176,16 @@ describe('choice list upgrade (v2)', () => {
     const removed = { ...up, lists: { ...up.lists, setups: [up.lists.setups[0]] } };
     expect(mergeSettings(removed).lists.setups.map((x) => x.label)).toEqual(['Mine']);
   });
+  it('v6 moves the overextension setups into Action + Level, keeping their ids', () => {
+    const v5 = mergeSettings(null);
+    v5.version = 5;
+    v5.lists = { ...v5.lists, setups: v5.lists.setups.map((x) => (/^Overextension/.test(x.label) ? { id: x.id, label: x.label, type: 'pattern', hidden: false } : x)) };
+    const up = mergeSettings(v5);
+    const ox = up.lists.setups.filter((x) => /^Overextension/.test(x.label));
+    expect(ox.map((x) => [x.id, x.type, x.standalone])).toEqual([
+      ['setups:overextension-reversal', 'combo', true], ['setups:overextension-short', 'combo', true]]);
+    expect(up.lists.setups.find((x) => x.label === 'Pennant or flag breakout').type).toBe('pattern');
+  });
   it('new installs get the trimmed defaults', () => {
     const s = mergeSettings(null);
     expect(labels(s, 'levels').filter((l) => l.startsWith('Daily'))).toEqual(['Daily 9 EMA', 'Daily 21 EMA', 'Daily 50 EMA', 'Daily 200 EMA']);
@@ -194,8 +204,8 @@ describe('choice list upgrade (v2)', () => {
       tactics: v1.lists.tactics.filter((t) => t.label !== 'TTF'),
       setups: v1.lists.setups.filter((t) => t.label !== 'Day trade scalp') };
     const up = mergeSettings(v1);
-    expect(up.version).toBe(5);
-    expect(up.lists.setups.filter((x) => /^Overextension (reversal|short)$/.test(x.label)).map((x) => x.type)).toEqual(['pattern', 'pattern']);
+    expect(up.version).toBe(6);
+    expect(up.lists.setups.filter((x) => /^Overextension (reversal|short)$/.test(x.label)).map((x) => x.type)).toEqual(['combo', 'combo']);
     const l = labels(up, 'levels');
     expect(l).toEqual(expect.arrayContaining(['Daily 50 EMA', 'Daily 200 EMA', 'Other My level', 'Other 8 EMA ATR extension']));
     expect(l.some((x) => /4 EMA|SMA|AVWAP/.test(x))).toBe(false);
@@ -236,7 +246,7 @@ describe('day trade vs swing review', () => {
       tac('15M', 'Pivot'), tac('Other', 'VWAP Bounce'),
     ] } };
     const up = mergeSettings(v3);
-    expect(up.version).toBe(5);
+    expect(up.version).toBe(6);
     expect(up.lists.tactics.filter((x) => tacticFor(x, 'day'))).toHaveLength(12);
     expect(up.lists.tactics.filter((x) => x.group === '5M').map((x) => x.label)).toEqual(
       ['ORB', 'TTF', '9 EMA Touch', '21 EMA Touch', '50 EMA Touch', '200 EMA Touch', 'VWAP Touch', 'Flag Break', 'My 5M']);

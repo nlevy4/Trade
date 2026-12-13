@@ -62,7 +62,24 @@ function MultiPick({ list, settings, values = [], onChange, onAddItem }) {
   );
 }
 
-function SetupPicker({ settings, values = [], onChange, onAddItem, onEditSetups }) {
+// A setup chip with a tiny × in its top-right corner on hover to delete the
+// setup from your list (asks first).
+function SetupChip({ item, active, onToggle, onDelete }) {
+  const [hover, setHover] = useState(false);
+  return (
+    <span style={{ position: 'relative', display: 'inline-flex' }} onMouseEnter={() => setHover(true)} onMouseLeave={() => setHover(false)}>
+      <Chip active={active} onClick={onToggle}>{item.label}</Chip>
+      {onDelete && hover && (
+        <button onClick={(e) => { e.stopPropagation(); onDelete(item); }} title={`Delete “${item.label}”`} aria-label={`Delete ${item.label}`}
+          style={{ position: 'absolute', top: -6, right: -6, width: 15, height: 15, borderRadius: '50%', border: `1px solid ${COLORS.border}`, background: COLORS.panel2, color: COLORS.muted, fontSize: 10, lineHeight: '12px', padding: 0, cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+          ×
+        </button>
+      )}
+    </span>
+  );
+}
+
+function SetupPicker({ settings, values = [], onChange, onAddItem, onEditSetups, onDeleteSetup }) {
   const [type, setType] = useState('combo');
   const [query, setQuery] = useState('');
   const [action, setAction] = useState(null);
@@ -71,7 +88,8 @@ function SetupPicker({ settings, values = [], onChange, onAddItem, onEditSetups 
   const toggle = (id) => onChange(values.includes(id) ? values.filter((v) => v !== id) : [...values, id]);
   const selected = values.map((id) => findItem(settings, 'setups', id)).filter(Boolean);
   const q = query.trim().toLowerCase();
-  const shown = visible(setups).filter((s) => (q ? s.label.toLowerCase().includes(q) : (s.type || 'pattern') === type));
+  const shown = visible(setups).filter((s) => (q ? s.label.toLowerCase().includes(q) : (s.type || 'pattern') === type && !s.standalone));
+  const standalone = visible(setups).filter((s) => s.type === 'combo' && s.standalone);
   const actionItem = action && findItem(settings, 'actions', action);
   const levelItem = level && findItem(settings, 'levels', level);
   const combo = actionItem && levelItem ? comboSetup(actionItem, levelItem) : null;
@@ -104,12 +122,14 @@ function SetupPicker({ settings, values = [], onChange, onAddItem, onEditSetups 
           </div>
           {levelGroups.map((g) => {
             const lv = visible(settings.lists.levels).filter((l) => l.group === g);
-            if (!lv.length) return null;
+            const extra = g === 'Other' ? standalone : [];
+            if (!lv.length && !extra.length) return null;
             return (
               <div key={g} style={{ display: 'flex', gap: 8, alignItems: 'baseline', marginBottom: 6 }}>
                 <div style={{ fontSize: 11, color: COLORS.dim, width: 52, flexShrink: 0 }}>{g}</div>
                 <div style={chipRow}>
                   {lv.map((l) => <Chip key={l.id} active={level === l.id} onClick={() => setLevel(level === l.id ? null : l.id)}>{g === 'AVWAP' ? l.label.replace(/^AVWAP /, '') : l.label}</Chip>)}
+                  {extra.map((s) => <SetupChip key={s.id} item={s} active={values.includes(s.id)} onToggle={() => toggle(s.id)} onDelete={onDeleteSetup} />)}
                 </div>
               </div>
             );
@@ -126,14 +146,16 @@ function SetupPicker({ settings, values = [], onChange, onAddItem, onEditSetups 
       )}
 
       <div style={chipRow}>
-        {shown.map((s) => <Chip key={s.id} active={values.includes(s.id)} onClick={() => toggle(s.id)}>{s.label}</Chip>)}
+        {shown.map((s) => <SetupChip key={s.id} item={s} active={values.includes(s.id)} onToggle={() => toggle(s.id)} onDelete={s.type === 'none' ? null : onDeleteSetup} />)}
         {!shown.length && <span style={{ fontSize: 12, color: COLORS.dim }}>{q ? 'No setups match.' : 'None saved yet.'}</span>}
         {(q || type === 'pattern' || type === 'catalyst' || type === 'daytrade') && (
           <AddNew label="+ New setup" groups={['Pattern', 'Catalyst', 'Day trade']}
             onAdd={(label, group) => {
-              const item = newItem('setups', label, { type: (SETUP_TYPES.find((t) => t.label === group) || SETUP_TYPES[1]).id });
+              // Same name already saved: pick that one instead of adding a copy.
+              const existing = setups.find((s) => s.label.trim().toLowerCase() === label.trim().toLowerCase());
+              const item = existing ? { ...existing, hidden: false } : newItem('setups', label, { type: (SETUP_TYPES.find((t) => t.label === group) || SETUP_TYPES[1]).id });
               onAddItem('setups', item, false);
-              onChange([...values, item.id]);
+              if (!values.includes(item.id)) onChange([...values, item.id]);
             }} />
         )}
       </div>
@@ -198,8 +220,19 @@ export default function ReviewPage({ row, index, total, onPrev, onNext, onBack, 
 
   // Adds a new choice to a list; when select is set the caller's field is
   // updated by the picker's own onPick (single) — here we just store it.
+  const deleteSetup = (item) => {
+    if (!window.confirm(`Delete “${item.label}” from your setups?
+
+Trades already tagged with it lose that tag. To keep it on old trades, use Hide in Edit choices instead.`)) return;
+    store.updateSettings((s) => ({ ...s, lists: { ...s.lists, setups: s.lists.setups.filter((i) => i.id !== item.id) } }));
+    if ((e.setups || []).includes(item.id)) save({ setups: e.setups.filter((id) => id !== item.id) });
+  };
   const addItem = (list, item, select) => {
-    store.updateSettings((s) => ({ ...s, lists: { ...s.lists, [list]: [...s.lists[list].filter((i) => i.id !== item.id), item] } }));
+    store.updateSettings((s) => {
+      const cur = s.lists[list];
+      const next = cur.some((i) => i.id === item.id) ? cur.map((i) => (i.id === item.id ? item : i)) : [...cur, item];
+      return { ...s, lists: { ...s.lists, [list]: next } };
+    });
     if (!select) return;
     if (list === 'market') save({ market: item.id });
     else if (list === 'sector') save({ sector: item.id });
@@ -296,7 +329,7 @@ export default function ReviewPage({ row, index, total, onPrev, onNext, onBack, 
       <Section n="2" title="Setup">
         <Field label="Setup" hint="pick one or more">
           <SetupPicker settings={settings} values={e.setups || []} onChange={(v) => save({ setups: v })} onAddItem={addItem}
-            onEditSetups={() => onEditChoices('setups')} />
+            onEditSetups={() => onEditChoices('setups')} onDeleteSetup={deleteSetup} />
         </Field>
         <Field label="Entry tactic">
           <TacticPicker key="swing" style="swing" settings={settings} value={e.entryTactic} onPick={(v) => save({ entryTactic: v })} onAddItem={addItem} />
