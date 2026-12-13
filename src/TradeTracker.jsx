@@ -1,5 +1,5 @@
 import { useState, useEffect, useMemo, useCallback, useRef } from "react";
-import { TrendingUp, TrendingDown, ChevronLeft, ChevronRight, AlertCircle, Activity, Pencil, Trash2, SquarePen, Download, Copy, ListX, DatabaseBackup, BookOpen } from "lucide-react";
+import { TrendingUp, TrendingDown, ChevronLeft, ChevronRight, AlertCircle, Activity, Pencil, Trash2, SquarePen, Download, Copy, ListX, DatabaseBackup, BookOpen, Eye, EyeOff } from "lucide-react";
 import { parseOptionSymbol, computeRealized, legRemovals, applyRemovals, parseRobinhoodImport, mergeImportedTrades } from "./lib/trades.js";
 import {
   buildBackup, parseBackup, applyBackup, summarizeData, readBackupMeta,
@@ -282,6 +282,12 @@ export default function TradeTracker() {
   const [showTickerPnl, setShowTickerPnl] = useState(false);
   const [showBackup, setShowBackup] = useState(false);
   const [compactCalendar, setCompactCalendar] = useState(false);
+  // Blur the Realized P&L number (tap the eye to show/hide). Remembered.
+  const [hidePnl, setHidePnl] = useState(() => { try { return localStorage.getItem('hide-realized-pnl') === '1'; } catch (_) { return false; } });
+  const toggleHidePnl = useCallback(() => setHidePnl((v) => {
+    try { localStorage.setItem('hide-realized-pnl', v ? '0' : '1'); } catch (_) { /* view preference only */ }
+    return !v;
+  }), []);
   const [editingNoteKey, setEditingNoteKey] = useState(null);
   const [editingTrade, setEditingTrade] = useState(null);
   const [chartAccount, setChartAccount] = useState('all');
@@ -1675,7 +1681,8 @@ export default function TradeTracker() {
       ) : (
         <>
           <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginBottom: 20 }}>
-            <StatCard label="Realized P&L" value={fmt(stats.total)} color={stats.total >= 0 ? COLORS.green : COLORS.red} />
+            <StatCard label="Realized P&L" value={fmt(stats.total)} color={stats.total >= 0 ? COLORS.green : COLORS.red}
+              blurred={hidePnl} onToggleBlur={toggleHidePnl} />
             <StatCard label="Win Rate" value={`${stats.winRate}%`} color={COLORS.text} square />
             <StatCard
               label="Profit Factor"
@@ -2507,7 +2514,7 @@ function DaySwingCard({ monthlyBreakdown }) {
   );
 }
 
-function StatCard({ label, value, sub, color, onClick, square }) {
+function StatCard({ label, value, sub, color, onClick, square, blurred, onToggleBlur }) {
   return (
     <div onClick={onClick}
       style={{
@@ -2517,8 +2524,20 @@ function StatCard({ label, value, sub, color, onClick, square }) {
       }}
       onMouseEnter={(e) => { if (onClick) e.currentTarget.style.borderColor = COLORS.amber; }}
       onMouseLeave={(e) => { if (onClick) e.currentTarget.style.borderColor = COLORS.border; }}>
-      <div style={{ fontSize: 9.5, color: COLORS.dim, textTransform: 'uppercase', letterSpacing: 0.5, marginBottom: 5 }}>{label}</div>
-      <div style={{ fontSize: 16.5, fontWeight: 700, fontFamily: MONO, color }}>{value}</div>
+      <div style={{ fontSize: 9.5, color: COLORS.dim, textTransform: 'uppercase', letterSpacing: 0.5, marginBottom: 5, display: 'flex', alignItems: 'center', gap: 6 }}>
+        {label}
+        {onToggleBlur && (
+          <button onClick={(e) => { e.stopPropagation(); onToggleBlur(); }} title={blurred ? 'Show' : 'Hide'} aria-label={blurred ? 'Show amount' : 'Hide amount'}
+            style={{ background: 'none', border: 'none', color: COLORS.dim, cursor: 'pointer', padding: 0, marginLeft: 'auto', display: 'flex' }}>
+            {blurred ? <EyeOff size={12} /> : <Eye size={12} />}
+          </button>
+        )}
+      </div>
+      <div onClick={blurred && onToggleBlur ? (e) => { e.stopPropagation(); onToggleBlur(); } : undefined}
+        title={blurred ? 'Tap to show' : undefined}
+        style={{ fontSize: 16.5, fontWeight: 700, fontFamily: MONO, color, filter: blurred ? 'blur(7px)' : 'none', transition: 'filter .2s', cursor: blurred ? 'pointer' : undefined, userSelect: blurred ? 'none' : undefined }}>
+        {value}
+      </div>
       {sub && <div style={{ fontSize: 9.5, color: COLORS.dim, marginTop: 2, fontFamily: MONO }}>{sub}</div>}
     </div>
   );
