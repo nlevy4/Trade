@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest';
 import { computeRealized, parseRobinhoodImport, mergeImportedTrades } from '../src/lib/trades.js';
 import {
   buildJournalTrades, linkEntries, saveEntryPatch, tradeStatus, riskOf, canMarkReviewed,
-  mergeSettings, comboSetup, findItem, statsBy, itemLabel, holdTypeOf, isDayTrade, tradeStyleOf, tacticFor,
+  mergeSettings, comboSetup, findItem, statsBy, itemLabel, holdTypeOf, isDayTrade, tradeStyleOf, tacticFor, foldGambleTactics,
 } from '../src/lib/journal.js';
 
 const TODAY = '2026-12-12';
@@ -258,6 +258,24 @@ describe('day trade vs swing review', () => {
     // already v5: a tactic the user renames back stays renamed
     const back = { ...up, lists: { ...up.lists, tactics: up.lists.tactics.map((x) => (x.id === 'tactics:1m:vwap-bounce' ? { ...x, label: 'VWAP Bounce' } : x)) } };
     expect(mergeSettings(back).lists.tactics.find((x) => x.id === 'tactics:1m:vwap-bounce').label).toBe('VWAP Bounce');
+  });
+});
+
+describe('1M Gamble clean-up', () => {
+  it('removes a hand-made 1M Gamble and moves its trades to Gamble', () => {
+    const base = mergeSettings(null);
+    const stray = { id: 'tactics:1m:gamble-abc', label: 'Gamble ', group: '1M', hidden: false, scope: 'day' };
+    const raw = { ...base, lists: { ...base.lists, tactics: [stray, ...base.lists.tactics] } };
+    const journal = { a: { entryTactic: stray.id, grade: 'C' }, b: { entryTactic: 'tactics:5m:orb' } };
+    const r = foldGambleTactics(raw, journal);
+    expect(r.changed).toBe(true);
+    expect(r.settings.lists.tactics.some((t) => t.group === '1M' && /gamble/i.test(t.label))).toBe(false);
+    expect(r.settings.lists.tactics.filter((t) => t.label === 'Gamble')).toHaveLength(1);
+    expect(r.journal.a).toEqual({ entryTactic: 'tactics:other:gamble', grade: 'C' });
+    expect(r.journal.b).toBe(journal.b);
+    const again = foldGambleTactics(r.settings, r.journal);
+    expect(again.changed).toBe(false);
+    expect(foldGambleTactics(null, {}).changed).toBe(false);
   });
 });
 

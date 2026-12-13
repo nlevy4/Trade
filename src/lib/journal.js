@@ -481,6 +481,23 @@ export function mergeSettings(stored) {
   return { version: SETTINGS_VERSION, skipBefore: s.skipBefore || null, lists };
 }
 
+// Gamble has no timeframe: any "1M Gamble" tactic (added by hand) is removed
+// and trades tagged with it move to the built-in Gamble. Returns the same
+// objects when there's nothing to fold.
+export function foldGambleTactics(rawSettings, journal) {
+  const settings = mergeSettings(rawSettings);
+  const strays = settings.lists.tactics.filter((t) => t.group === '1M' && /^gamble$/i.test(String(t.label).trim()));
+  if (!strays.length) return { settings: rawSettings, journal, changed: false };
+  const ids = new Set(strays.map((t) => t.id));
+  let tactics = settings.lists.tactics.filter((t) => !ids.has(t.id));
+  if (!tactics.some((t) => t.id === GAMBLE.id)) tactics = addMissing(tactics, GAMBLE);
+  const nextJournal = { ...(journal || {}) };
+  for (const [k, e] of Object.entries(nextJournal)) {
+    if (e && ids.has(e.entryTactic)) nextJournal[k] = { ...e, entryTactic: GAMBLE.id };
+  }
+  return { settings: { ...settings, lists: { ...settings.lists, tactics } }, journal: nextJournal, changed: true };
+}
+
 // Display label for a list item ("5M ORB" for timeframe tactics).
 export function itemLabel(list, item) {
   if (!item) return '';

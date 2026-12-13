@@ -3,7 +3,7 @@
 // re-importing trades never touches them). Every write reports failure
 // instead of failing silently.
 import { useCallback, useMemo, useRef, useState } from 'react';
-import { mergeSettings, saveEntryPatch } from '../lib/journal.js';
+import { foldGambleTactics, mergeSettings, saveEntryPatch } from '../lib/journal.js';
 
 export const JOURNAL_KEY = 'trade-journal';
 export const SETTINGS_KEY = 'journal-settings';
@@ -21,8 +21,19 @@ function read(key, fallback) {
 }
 
 export function useJournalStore() {
-  const [journal, setJournal] = useState(() => read(JOURNAL_KEY, {}));
-  const [rawSettings, setRawSettings] = useState(() => read(SETTINGS_KEY, null));
+  // One-time tidy on load (e.g. a hand-made "1M Gamble" folds into Gamble).
+  const [initial] = useState(() => {
+    const r = foldGambleTactics(read(SETTINGS_KEY, null), read(JOURNAL_KEY, {}));
+    if (r.changed) {
+      try {
+        localStorage.setItem(SETTINGS_KEY, JSON.stringify(r.settings));
+        localStorage.setItem(JOURNAL_KEY, JSON.stringify(r.journal));
+      } catch (_) { /* kept in memory; saved with the next change */ }
+    }
+    return r;
+  });
+  const [journal, setJournal] = useState(initial.journal);
+  const [rawSettings, setRawSettings] = useState(initial.settings);
   const [dayNotes, setDayNotes] = useState(() => read(DAY_NOTES_KEY, {}));
   const [appSettings, setAppSettings] = useState(() => read(APP_SETTINGS_KEY, {}));
   const [saveError, setSaveError] = useState(null);
