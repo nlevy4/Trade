@@ -391,7 +391,7 @@ const OVEREXTENSION_SETUPS = [
   { id: 'setups:overextension-reversal', label: 'Overextension reversal', type: 'pattern', hidden: false },
   { id: 'setups:overextension-short', label: 'Overextension short', type: 'pattern', hidden: false },
 ];
-const SETTINGS_VERSION = 4;
+const SETTINGS_VERSION = 5;
 const DAY_BOUNCES = ['9 EMA Bounce', '21 EMA Bounce', '50 EMA Bounce', '200 EMA Bounce', 'VWAP Bounce'];
 const BOTH_5M = ['ORB', 'TTF', '9 EMA Bounce', '21 EMA Bounce'];
 function withTacticScope(tactics) {
@@ -402,6 +402,13 @@ function withTacticScope(tactics) {
     return t;
   });
 }
+// v5: the 1M / 5M EMA and VWAP tactics are called "Touch", not "Bounce".
+// Ids stay the same, so trades already tagged keep their tactic. Defaults are
+// still built with the Bounce names so the older upgrades can find them.
+const touchName = (t) => ((t.group === '1M' || t.group === '5M') && DAY_BOUNCES.includes(t.label)
+  ? { ...t, label: t.label.replace(/ Bounce$/, ' Touch') } : t);
+const renameTouch = (lists) => ({ ...lists, tactics: lists.tactics.map(touchName) });
+
 // v3 → v4: day-trade entry tactics (1M and 5M bounces; 5M ORB, TTF and the
 // 9/21 EMA bounces shared with swing trades).
 function upgradeV4(lists, defaults) {
@@ -455,10 +462,12 @@ export function mergeSettings(stored) {
   const s = stored && typeof stored === 'object' ? stored : {};
   const defaults = defaultLists();
   let lists = {};
-  for (const name of Object.keys(LIST_META)) lists[name] = Array.isArray(s.lists && s.lists[name]) ? s.lists[name] : defaults[name];
+  const hasList = (name) => Array.isArray(s.lists && s.lists[name]);
+  for (const name of Object.keys(LIST_META)) lists[name] = hasList(name) ? s.lists[name] : defaults[name];
   if (s.lists && !(s.version >= 2)) lists = upgradeV2(lists, defaults);
   if (s.lists && !(s.version >= 3)) lists = upgradeV3(lists);
   if (s.lists && !(s.version >= 4)) lists = upgradeV4(lists, defaults);
+  if (!hasList('tactics') || !(s.version >= 5)) lists = renameTouch(lists);
   return { version: SETTINGS_VERSION, skipBefore: s.skipBefore || null, lists };
 }
 

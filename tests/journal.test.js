@@ -194,7 +194,7 @@ describe('choice list upgrade (v2)', () => {
       tactics: v1.lists.tactics.filter((t) => t.label !== 'TTF'),
       setups: v1.lists.setups.filter((t) => t.label !== 'Day trade scalp') };
     const up = mergeSettings(v1);
-    expect(up.version).toBe(4);
+    expect(up.version).toBe(5);
     expect(up.lists.setups.filter((x) => /^Overextension (reversal|short)$/.test(x.label)).map((x) => x.type)).toEqual(['pattern', 'pattern']);
     const l = labels(up, 'levels');
     expect(l).toEqual(expect.arrayContaining(['Daily 50 EMA', 'Daily 200 EMA', 'Other My level', 'Other 8 EMA ATR extension']));
@@ -221,24 +221,31 @@ describe('day trade vs swing review', () => {
     const t = mergeSettings(null).lists.tactics;
     const day = t.filter((x) => tacticFor(x, 'day')).map((x) => `${x.group} ${x.label}`);
     expect(day).toEqual([
-      '1M 9 EMA Bounce', '1M 21 EMA Bounce', '1M 50 EMA Bounce', '1M 200 EMA Bounce', '1M VWAP Bounce',
-      '5M ORB', '5M TTF', '5M 9 EMA Bounce', '5M 21 EMA Bounce', '5M 50 EMA Bounce', '5M 200 EMA Bounce', '5M VWAP Bounce',
+      '1M 9 EMA Touch', '1M 21 EMA Touch', '1M 50 EMA Touch', '1M 200 EMA Touch', '1M VWAP Touch',
+      '5M ORB', '5M TTF', '5M 9 EMA Touch', '5M 21 EMA Touch', '5M 50 EMA Touch', '5M 200 EMA Touch', '5M VWAP Touch',
     ]);
     const swing = t.filter((x) => tacticFor(x, 'swing')).map((x) => `${x.group} ${x.label}`);
     expect(swing).toContain('5M Flag Break');
     expect(swing).toContain('15M Pivot');
-    expect(swing.some((x) => x.startsWith('1M') || x === '5M VWAP Bounce')).toBe(false);
+    expect(swing.some((x) => x.startsWith('1M') || x === '5M VWAP Touch')).toBe(false);
   });
-  it('saved v3 lists get the day-trade tactics once', () => {
-    const v3 = mergeSettings(null);
-    v3.version = 3;
-    v3.lists = { ...v3.lists, tactics: v3.lists.tactics.filter((x) => x.group !== '1M' && !/^(50|200) EMA Bounce|VWAP Bounce$/.test(x.label) || x.group === 'Other').map(({ scope, ...x }) => x) };
+  it('saved v3 lists get the day-trade tactics once, named Touch, ids kept', () => {
+    const tac = (group, label) => ({ id: `tactics:${group.toLowerCase()}:${label.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`, label, group, hidden: false });
+    const v3 = { version: 3, skipBefore: null, lists: { ...mergeSettings(null).lists, tactics: [
+      ...['21 EMA Bounce', '9 EMA Bounce', 'Flag Break', 'ORB', 'TTF', 'My 5M'].map((l) => tac('5M', l)),
+      tac('15M', 'Pivot'), tac('Other', 'VWAP Bounce'),
+    ] } };
     const up = mergeSettings(v3);
-    const day = up.lists.tactics.filter((x) => tacticFor(x, 'day')).map((x) => `${x.group} ${x.label}`);
-    expect(day).toHaveLength(12);
-    expect(up.lists.tactics.filter((x) => x.group === '5M').map((x) => x.label)).toEqual(['ORB', 'TTF', '9 EMA Bounce', '21 EMA Bounce', '50 EMA Bounce', '200 EMA Bounce', 'VWAP Bounce', 'Flag Break']);
-    expect(up.lists.tactics.find((x) => x.group === 'Other' && x.label === 'VWAP Bounce').scope).toBeUndefined();
-    expect(mergeSettings(up).lists.tactics).toHaveLength(up.lists.tactics.length);
+    expect(up.version).toBe(5);
+    expect(up.lists.tactics.filter((x) => tacticFor(x, 'day'))).toHaveLength(12);
+    expect(up.lists.tactics.filter((x) => x.group === '5M').map((x) => x.label)).toEqual(
+      ['ORB', 'TTF', '9 EMA Touch', '21 EMA Touch', '50 EMA Touch', '200 EMA Touch', 'VWAP Touch', 'Flag Break', 'My 5M']);
+    expect(up.lists.tactics.find((x) => x.label === '9 EMA Touch' && x.group === '5M').id).toBe('tactics:5m:9-ema-bounce');
+    expect(up.lists.tactics.find((x) => x.group === 'Other').label).toBe('VWAP Bounce');
+    expect(mergeSettings(up).lists.tactics).toEqual(up.lists.tactics);
+    // already v5: a tactic the user renames back stays renamed
+    const back = { ...up, lists: { ...up.lists, tactics: up.lists.tactics.map((x) => (x.id === 'tactics:1m:vwap-bounce' ? { ...x, label: 'VWAP Bounce' } : x)) } };
+    expect(mergeSettings(back).lists.tactics.find((x) => x.id === 'tactics:1m:vwap-bounce').label).toBe('VWAP Bounce');
   });
 });
 
