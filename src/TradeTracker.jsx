@@ -283,7 +283,7 @@ export default function TradeTracker() {
   const [showBackup, setShowBackup] = useState(false);
   const [compactCalendar, setCompactCalendar] = useState(false);
   // Blur the Realized P&L number (tap the eye to show/hide). Remembered.
-  // Layout: 'wide' = full width (Dashboard capped at 1440px); 'classic' = the
+  // Layout: 'wide' = up to 1600px, centered (Dashboard capped at 1440px); 'classic' = the
   // original 1100px column everywhere. A view preference, not app data.
   const [layout, setLayout] = useState(() => { try { return localStorage.getItem('app-layout') === 'classic' ? 'classic' : 'wide'; } catch (_) { return 'wide'; } });
   const toggleLayout = () => setLayout((l) => { const n = l === 'wide' ? 'classic' : 'wide'; try { localStorage.setItem('app-layout', n); } catch (_) {} return n; });
@@ -1301,7 +1301,7 @@ export default function TradeTracker() {
   }, []);
 
   return (
-    <div style={{ background: COLORS.bg, color: COLORS.text, fontFamily: SANS, minHeight: 600, padding: 24, borderRadius: 12, maxWidth: layout === 'classic' ? 1100 : 'none', margin: '0 auto', boxSizing: 'border-box' }}>
+    <div style={{ background: COLORS.bg, color: COLORS.text, fontFamily: SANS, minHeight: 600, padding: 24, borderRadius: 12, maxWidth: layout === 'classic' ? 1100 : 1600, margin: '0 auto', boxSizing: 'border-box' }}>
       {/* ── Header ── */}
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', flexWrap: 'wrap', gap: 16, marginBottom: 24 }}>
         <div>

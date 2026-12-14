@@ -49,7 +49,7 @@ export default function PositionsPage({ rows, store, onOpen, onEditChoices }) {
 
   return (
     <div>
-      <div style={{ ...panel, padding: '16px 18px' }}>
+      <div style={{ ...panel, padding: '16px 18px', maxWidth: 1200, margin: '0 auto' }}>
         <div style={{ display: 'flex', alignItems: 'baseline', gap: 10, flexWrap: 'wrap' }}>
           <div style={{ fontSize: 22, fontWeight: 800 }}>Positions</div>
           <div style={{ fontSize: 22, fontWeight: 800, color: COLORS.dim }}>{open.length} open</div>
