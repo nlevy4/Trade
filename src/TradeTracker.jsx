@@ -1,5 +1,5 @@
 import { useState, useEffect, useMemo, useCallback, useRef } from "react";
-import { TrendingUp, TrendingDown, ChevronLeft, ChevronRight, AlertCircle, Activity, Pencil, Trash2, SquarePen, Download, Copy, ListX, DatabaseBackup, BookOpen, Eye, EyeOff } from "lucide-react";
+import { TrendingUp, TrendingDown, ChevronLeft, ChevronRight, AlertCircle, Activity, Pencil, Trash2, SquarePen, Download, Copy, ListX, DatabaseBackup, BookOpen, Eye, EyeOff, Maximize2, Minimize2 } from "lucide-react";
 import { parseOptionSymbol, computeRealized, legRemovals, applyRemovals, parseRobinhoodImport, mergeImportedTrades } from "./lib/trades.js";
 import {
   buildBackup, parseBackup, applyBackup, summarizeData, readBackupMeta,
@@ -283,6 +283,10 @@ export default function TradeTracker() {
   const [showBackup, setShowBackup] = useState(false);
   const [compactCalendar, setCompactCalendar] = useState(false);
   // Blur the Realized P&L number (tap the eye to show/hide). Remembered.
+  // Layout: 'wide' = full width (Dashboard capped at 1440px); 'classic' = the
+  // original 1100px column everywhere. A view preference, not app data.
+  const [layout, setLayout] = useState(() => { try { return localStorage.getItem('app-layout') === 'classic' ? 'classic' : 'wide'; } catch (_) { return 'wide'; } });
+  const toggleLayout = () => setLayout((l) => { const n = l === 'wide' ? 'classic' : 'wide'; try { localStorage.setItem('app-layout', n); } catch (_) {} return n; });
   const [hidePnl, setHidePnl] = useState(() => { try { return localStorage.getItem('hide-realized-pnl') === '1'; } catch (_) { return false; } });
   const toggleHidePnl = useCallback(() => setHidePnl((v) => {
     try { localStorage.setItem('hide-realized-pnl', v ? '0' : '1'); } catch (_) { /* view preference only */ }
@@ -1297,7 +1301,7 @@ export default function TradeTracker() {
   }, []);
 
   return (
-    <div style={{ background: COLORS.bg, color: COLORS.text, fontFamily: SANS, minHeight: 600, padding: 24, borderRadius: 12 }}>
+    <div style={{ background: COLORS.bg, color: COLORS.text, fontFamily: SANS, minHeight: 600, padding: 24, borderRadius: 12, maxWidth: layout === 'classic' ? 1100 : 'none', margin: '0 auto', boxSizing: 'border-box' }}>
       {/* ── Header ── */}
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', flexWrap: 'wrap', gap: 16, marginBottom: 24 }}>
         <div>
@@ -1310,6 +1314,10 @@ export default function TradeTracker() {
           </h1>
         </div>
         <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+          <button onClick={toggleLayout} title={layout === 'wide' ? 'Switch to the classic narrow layout' : 'Switch to the full-width layout'} aria-label="Layout width"
+            style={{ display: 'flex', alignItems: 'center', background: 'none', border: `1px solid ${COLORS.border}`, borderRadius: 6, color: COLORS.muted, padding: 6, cursor: 'pointer' }}>
+            {layout === 'wide' ? <Minimize2 size={14} /> : <Maximize2 size={14} />}
+          </button>
           {/* Account toggle */}
           {<div style={{ display: 'flex', background: COLORS.panel, border: `1px solid ${COLORS.border}`, borderRadius: 8, padding: 3, gap: 2 }}>
             {['robinhood', 'schwab'].map(acct => (
