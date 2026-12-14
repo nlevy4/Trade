@@ -661,3 +661,29 @@ export const HOLD_TYPES = [
   { id: 'bag_hold', label: 'Bag hold' },
 ];
 export const holdTypeOf = (entry) => (entry && HOLD_TYPES.some((h) => h.id === entry.holdType) ? entry.holdType : null);
+
+// ── Open positions (no live prices) ──────────────────────────────────────────
+// Size = cost basis ÷ account size. Stop = current stop, else initial stop.
+// Risk = what's lost if the stop hits, as a negative fraction of the account
+// (0 when the stop is at or better than cost). locked = stop protects profit.
+export function positionMetrics(trade, entry, accountSize) {
+  const qty = trade.openQty || 0;
+  const mult = trade.mult || 1;
+  const cost = trade.avgEntry;
+  const basis = cost == null ? null : Math.abs(cost) * qty * mult;
+  const size = toNum(accountSize);
+  const acct = size && size > 0 ? size : null;
+  const stop = toNum(entry && entry.currentStop) ?? toNum(entry && entry.initialStop);
+  const short = trade.side === 'short';
+  let riskDollars = null; let locked = null;
+  if (stop != null && cost != null) {
+    const lossPerUnit = short ? stop - cost : cost - stop;
+    locked = lossPerUnit <= EPS;
+    riskDollars = locked ? 0 : lossPerUnit * qty * mult;
+  }
+  return {
+    cost, basis, stop, locked, riskDollars,
+    sizePct: basis != null && acct ? basis / acct : null,
+    riskPct: riskDollars != null && acct ? -riskDollars / acct : null,
+  };
+}

@@ -1371,8 +1371,8 @@ export default function TradeTracker() {
 
       {/* ── Navigation ── */}
       <div style={{ display: 'flex', gap: 4, borderBottom: `1px solid ${COLORS.border}`, marginBottom: 20 }}>
-        {[['dashboard', 'Dashboard'], ['journal', 'Journal'], ['stats', 'Stats']].map(([name, label]) => {
-          const active = view.name === name || (name === 'journal' && (view.name === 'review' || view.name === 'choices'));
+        {[['dashboard', 'Dashboard'], ['journal', 'Journal'], ['positions', 'Positions'], ['stats', 'Stats']].map(([name, label]) => {
+          const active = view.name === name || (name === 'journal' && view.name === 'choices') || (view.name === 'review' && (view.from || 'journal') === name);
           return (
             <button key={name} onClick={() => navigate({ name })}
               style={{ background: 'none', border: 'none', borderBottom: `2px solid ${active ? COLORS.text : 'transparent'}`, color: active ? COLORS.text : COLORS.muted, padding: '8px 14px', marginBottom: -1, fontSize: 13.5, fontWeight: 600, cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 7 }}>

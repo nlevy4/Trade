@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest';
 import { computeRealized, parseRobinhoodImport, mergeImportedTrades } from '../src/lib/trades.js';
 import {
   buildJournalTrades, linkEntries, saveEntryPatch, tradeStatus, riskOf, canMarkReviewed,
-  mergeSettings, comboSetup, findItem, statsBy, itemLabel, holdTypeOf, isDayTrade, tradeStyleOf, tacticFor, foldGambleTactics, pruneDanglingTags,
+  mergeSettings, comboSetup, findItem, statsBy, itemLabel, holdTypeOf, isDayTrade, tradeStyleOf, tacticFor, foldGambleTactics, pruneDanglingTags, positionMetrics,
 } from '../src/lib/journal.js';
 
 const TODAY = '2026-12-12';
@@ -423,5 +423,35 @@ describe('choices and stats', () => {
     expect(bySetup[0]).toMatchObject({ label: 'No setup', count: 2, winRate: 0.5, totalPnl: 50, avgHold: 1 });
     expect(bySetup[0].avgR).toBeCloseTo((2 + -2) / 2);
     expect(bySetup[1]).toMatchObject({ label: 'Pennant or flag breakout', count: 1, winRate: 0 });
+  });
+});
+
+describe('positionMetrics (Positions page)', () => {
+  it('long stock: size, risk at stop, and stop under cost is not locked', () => {
+    const m = positionMetrics({ side: 'long', openQty: 100, mult: 1, avgEntry: 50 }, { initialStop: '48' }, 10000);
+    expect(m.basis).toBe(5000);
+    expect(m.sizePct).toBeCloseTo(0.5);
+    expect(m.riskDollars).toBeCloseTo(200);
+    expect(m.riskPct).toBeCloseTo(-0.02);
+    expect(m.locked).toBe(false);
+  });
+  it('current stop wins over initial; stop above cost locks profit and risk is 0', () => {
+    const m = positionMetrics({ side: 'long', openQty: 10, mult: 1, avgEntry: 100 }, { initialStop: '90', currentStop: '105' }, 5000);
+    expect(m.stop).toBe(105);
+    expect(m.locked).toBe(true);
+    expect(m.riskDollars).toBe(0);
+  });
+  it('short and options use the right direction and multiplier', () => {
+    const s = positionMetrics({ side: 'short', openQty: 10, mult: 1, avgEntry: 100 }, { currentStop: '104' }, 10000);
+    expect(s.riskDollars).toBeCloseTo(40);
+    const o = positionMetrics({ side: 'long', openQty: 2, mult: 100, avgEntry: 3 }, { currentStop: '2' }, 10000);
+    expect(o.basis).toBe(600);
+    expect(o.riskDollars).toBeCloseTo(200);
+  });
+  it('no stop or no account size gives blanks, not zeros', () => {
+    const m = positionMetrics({ side: 'long', openQty: 5, mult: 1, avgEntry: 20 }, null, null);
+    expect(m.stop).toBeNull();
+    expect(m.riskDollars).toBeNull();
+    expect(m.sizePct).toBeNull();
   });
 });

@@ -6,6 +6,7 @@ import JournalList, { DEFAULT_FILTERS } from './JournalList.jsx';
 import ReviewPage from './ReviewPage.jsx';
 import ChoicesPage from './ChoicesPage.jsx';
 import StatsPage from './StatsPage.jsx';
+import PositionsPage from './PositionsPage.jsx';
 import { Btn, panel } from './ui.jsx';
 
 export default function JournalApp({ view, navigate, rows, store, accounts }) {
@@ -29,6 +30,12 @@ export default function JournalApp({ view, navigate, rows, store, accounts }) {
   const editChoices = (focus) => navigate({ name: 'choices', focus, back: view });
 
   if (view.name === 'stats') return <StatsPage rows={rows} settings={settings} accounts={accounts} />;
+
+  if (view.name === 'positions') {
+    return <PositionsPage rows={rows} store={store}
+      onOpen={(tradeId, queue) => navigate({ name: 'review', tradeId, queue, from: 'positions' })}
+      onEditChoices={() => navigate({ name: 'choices', focus: 'settings', back: view })} />;
+  }
 
   if (view.name === 'choices') {
     return <ChoicesPage settings={settings} store={store} accounts={accounts} usage={usage} focus={view.focus}
