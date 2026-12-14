@@ -926,6 +926,8 @@ export default function TradeTracker() {
 
   const switchAccount = useCallback((acct) => {
     setActiveAccount(acct);
+    // A review page belongs to one broker's trade; go back to its list instead.
+    setView((v) => (v.name === 'review' ? { name: v.from || 'journal' } : v));
     setSelectedDay(null);
     setShowImport(false);
     setShowSchwabImport(false);
@@ -982,8 +984,10 @@ export default function TradeTracker() {
     const row = id && journalRowById.get(id);
     return row && row.status !== 'old' ? row : null;
   }, [activeAccount, journalIndex, journalRowById]);
-  const journalAccounts = useMemo(() => [...new Set(journalTrades.map((t) => journalAccountName(t.account)))].sort(), [journalTrades]);
-  const toReviewCount = useMemo(() => journalRows.filter((r) => r.status === 'to_review').length, [journalRows]);
+  // Journal, Positions and Stats follow the Robinhood / Schwab switch, same as the Dashboard.
+  const brokerRows = useMemo(() => journalRows.filter((r) => r.trade.source === activeAccount), [journalRows, activeAccount]);
+  const journalAccounts = useMemo(() => [...new Set(brokerRows.map((r) => journalAccountName(r.trade.account)))].sort(), [brokerRows]);
+  const toReviewCount = useMemo(() => brokerRows.filter((r) => r.status === 'to_review').length, [brokerRows]);
 
   // Normalized open-positions list for the Open Positions modal — Robinhood's
   // rows already have this shape; Schwab's open rows carry buyPrice instead
@@ -1307,7 +1311,7 @@ export default function TradeTracker() {
         </div>
         <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
           {/* Account toggle */}
-          {onDash && <div style={{ display: 'flex', background: COLORS.panel, border: `1px solid ${COLORS.border}`, borderRadius: 8, padding: 3, gap: 2 }}>
+          {<div style={{ display: 'flex', background: COLORS.panel, border: `1px solid ${COLORS.border}`, borderRadius: 8, padding: 3, gap: 2 }}>
             {['robinhood', 'schwab'].map(acct => (
               <button key={acct} onClick={() => switchAccount(acct)}
                 style={{ background: activeAccount === acct ? COLORS.text : 'none', color: activeAccount === acct ? COLORS.bg : COLORS.muted, border: 'none', borderRadius: 6, padding: '5px 14px', fontSize: 12.5, fontWeight: 600, cursor: 'pointer', transition: 'all .15s' }}>
@@ -1411,7 +1415,7 @@ export default function TradeTracker() {
       )}
 
       {!onDash ? (
-        <JournalApp view={view} navigate={navigate} rows={journalRows} store={journalStore} accounts={journalAccounts} />
+        <JournalApp key={activeAccount} view={view} navigate={navigate} rows={brokerRows} store={journalStore} accounts={journalAccounts} />
       ) : (<>
       {/* ── Manual trade entry panel ── */}
       {activeAccount === 'robinhood' && showManualTrade && (
