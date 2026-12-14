@@ -1416,7 +1416,7 @@ export default function TradeTracker() {
 
       {!onDash ? (
         <JournalApp key={activeAccount} view={view} navigate={navigate} rows={brokerRows} store={journalStore} accounts={journalAccounts} />
-      ) : (<>
+      ) : (<div style={{ maxWidth: 1440, margin: '0 auto' }}>{/* Dashboard stays at 1440px; other tabs use the full width */}
       {/* ── Manual trade entry panel ── */}
       {activeAccount === 'robinhood' && showManualTrade && (
         <div style={{ background: COLORS.panel, border: `1px solid ${COLORS.border}`, borderRadius: 10, padding: 16, marginBottom: 20 }}>
@@ -2115,7 +2115,7 @@ export default function TradeTracker() {
         </div>
       )}
 
-      </>)}
+      </div>)}
 
       {showTickerPnl && (
         <TickerPnlModal tickerByMonth={tickerByMonth} onClose={() => setShowTickerPnl(false)} />
