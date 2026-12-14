@@ -86,32 +86,43 @@ function ColumnHeads() {
   );
 }
 
-function DayGroup({ day, rows, note, onNote, settings, accountSizes, onOpenRow }) {
+// Which days are minimized. mode 'closed' = collapse all by default; flip
+// holds the days toggled away from that default. Saved as a view preference.
+const DAYS_UI_KEY = 'journal-collapsed-days';
+const readDaysUi = () => { try { const v = JSON.parse(localStorage.getItem(DAYS_UI_KEY)); return v && v.flip ? v : { mode: 'open', flip: {} }; } catch { return { mode: 'open', flip: {} }; } };
+
+function DayGroup({ day, rows, note, onNote, settings, accountSizes, onOpenRow, collapsed, onToggle }) {
   const [editing, setEditing] = useState(false);
   const pnl = rows.reduce((s, r) => s + r.trade.pnl, 0);
   const toReview = rows.filter((r) => r.status === 'to_review').length;
+  const wins = rows.filter((r) => r.trade.pnl > 0).length;
+  const symbols = [...new Set(rows.map((r) => r.trade.root || r.trade.symbol))].join(', ');
+  const Chev = collapsed ? ChevronRight : ChevronDown;
   return (
-    <div style={{ ...panel, marginBottom: 12, overflow: 'hidden' }}>
-      <div style={{ display: 'flex', alignItems: 'center', gap: 12, padding: '10px 12px', flexWrap: 'wrap' }}>
-        <div style={{ fontWeight: 700, fontSize: 13 }}>{fmtDay(day)}</div>
-        <div style={{ fontSize: 11.5, color: COLORS.dim }}>
-          {rows.length} trade{rows.length === 1 ? '' : 's'}
+    <div style={{ ...panel, marginBottom: collapsed ? 6 : 12, overflow: 'hidden' }}>
+      <div onClick={onToggle} title={collapsed ? 'Expand day' : 'Minimize day'}
+        style={{ display: 'flex', alignItems: 'center', gap: 12, padding: collapsed ? '7px 12px' : '10px 12px', cursor: 'pointer', userSelect: 'none' }}>
+        <Chev size={14} color={COLORS.dim} style={{ flexShrink: 0, marginRight: -6 }} />
+        <div style={{ fontWeight: 700, fontSize: 13, whiteSpace: 'nowrap' }}>{fmtDay(day)}</div>
+        <div style={{ fontSize: 11.5, color: COLORS.dim, whiteSpace: 'nowrap' }}>
+          {rows.length} trade{rows.length === 1 ? '' : 's'}{collapsed && ` · ${wins}W ${rows.length - wins}L`}
           {toReview > 0 && <span style={{ color: COLORS.amber }}> · {toReview} to review</span>}
         </div>
-        <div style={{ marginLeft: 'auto', fontFamily: MONO, fontWeight: 700, color: pnlColor(pnl) }}>{money(pnl)}</div>
-        <button onClick={() => setEditing((v) => !v)} title={note ? 'Edit day note' : 'Add a day note'}
+        {collapsed && <div style={{ fontSize: 11.5, color: COLORS.dim, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', minWidth: 0, flex: '0 1 auto' }}>{symbols}</div>}
+        <div style={{ marginLeft: 'auto', fontFamily: MONO, fontWeight: 700, color: pnlColor(pnl), whiteSpace: 'nowrap' }}>{money(pnl)}</div>
+        <button onClick={(e) => { e.stopPropagation(); if (collapsed) onToggle(); setEditing((v) => (collapsed ? true : !v)); }} title={note ? 'Edit day note' : 'Add a day note'}
           style={{ background: 'none', border: 'none', cursor: 'pointer', color: note ? COLORS.amber : COLORS.dim, padding: 2, display: 'flex' }}>
           <StickyNote size={14} />
         </button>
       </div>
-      {(editing || note) && (
+      {!collapsed && (editing || note) && (
         <div style={{ padding: '0 12px 10px' }}>
           {editing
             ? <DraftText value={note} onSave={onNote} placeholder="How did the day go? Market, mindset, lessons…" rows={2} />
             : <div onClick={() => setEditing(true)} style={{ fontSize: 12, color: COLORS.muted, lineHeight: 1.5, whiteSpace: 'pre-wrap', cursor: 'text' }}>{note}</div>}
         </div>
       )}
-      {rows.map((r) => <TradeRow key={r.trade.id} row={r} settings={settings} accountSizes={accountSizes} onOpen={() => onOpenRow(r)} />)}
+      {!collapsed && rows.map((r) => <TradeRow key={r.trade.id} row={r} settings={settings} accountSizes={accountSizes} onOpen={() => onOpenRow(r)} />)}
     </div>
   );
 }
@@ -197,6 +208,10 @@ const firstOfMonth = () => { const d = new Date(); return `${d.getFullYear()}-${
 export default function JournalList({ rows, settings, store, accounts, filters, setFilters, onOpen, onEditChoices }) {
   const [daysShown, setDaysShown] = useState(DAYS_PER_PAGE);
   const [cutoff, setCutoff] = useState(firstOfMonth);
+  const [daysUi, setDaysUi] = useState(readDaysUi);
+  const saveDaysUi = (next) => { setDaysUi(next); try { localStorage.setItem(DAYS_UI_KEY, JSON.stringify(next)); } catch { /* view preference */ } };
+  const isCollapsed = (day) => (daysUi.mode === 'closed') !== !!daysUi.flip[day];
+  const toggleDay = (day) => { const flip = { ...daysUi.flip }; if (flip[day]) delete flip[day]; else flip[day] = true; saveDaysUi({ ...daysUi, flip }); };
   const { open, closed } = useMemo(() => filterRows(rows, filters), [rows, filters]);
   const days = useMemo(() => {
     const map = new Map();
@@ -287,9 +302,15 @@ export default function JournalList({ rows, settings, store, accounts, filters, 
         </div>
       ) : (
         <>
+          <div style={{ display: 'flex', justifyContent: 'flex-end', marginBottom: 2 }}>
+            <Btn small onClick={() => saveDaysUi({ mode: daysUi.mode === 'closed' ? 'open' : 'closed', flip: {} })}>
+              {daysUi.mode === 'closed' ? 'Expand all days' : 'Minimize all days'}
+            </Btn>
+          </div>
           <ColumnHeads />
           {days.slice(0, daysShown).map(([day, dayRows]) => (
             <DayGroup key={day} day={day} rows={dayRows} note={store.dayNotes[day] || ''} onNote={(v) => store.setDayNote(day, v)}
+              collapsed={isCollapsed(day)} onToggle={() => toggleDay(day)}
               settings={settings} accountSizes={store.accountSizes} onOpenRow={(r) => onOpen(r.trade.id, closedIds)} />
           ))}
           {daysShown < days.length && (
