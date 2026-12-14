@@ -1344,12 +1344,6 @@ export default function TradeTracker() {
             );
           })()}
           {onDash && hasData && (
-            <button onClick={exportCsv} title="Export realized trades as CSV"
-              style={{ display: 'flex', alignItems: 'center', gap: 6, background: 'none', color: COLORS.muted, border: `1px solid ${COLORS.border}`, borderRadius: 6, padding: '8px 16px', fontSize: 13, fontWeight: 600, cursor: 'pointer' }}>
-              <Download size={13} /> CSV
-            </button>
-          )}
-          {onDash && hasData && (
             <button onClick={() => setShowTickerPnl(true)}
               style={{ background: 'none', color: COLORS.muted, border: `1px solid ${COLORS.border}`, borderRadius: 6, padding: '8px 16px', fontSize: 13, fontWeight: 600, cursor: 'pointer' }}>
               P&L by ticker
@@ -1358,22 +1352,22 @@ export default function TradeTracker() {
           {!onDash ? null : activeAccount === 'robinhood' ? (
             <>
               <button onClick={() => { setShowManualTrade(s => !s); setImportNote(null); }}
-                style={{ display: 'flex', alignItems: 'center', gap: 8, background: showManualTrade ? COLORS.panel2 : 'none', color: showManualTrade ? COLORS.muted : COLORS.text, border: `1px solid ${COLORS.border}`, borderRadius: 6, padding: '8px 16px', fontSize: 13, fontWeight: 600, cursor: 'pointer' }}>
+                style={{ display: 'flex', alignItems: 'center', gap: 8, background: showManualTrade ? 'rgba(240,80,110,0.12)' : 'none', color: showManualTrade ? COLORS.red : COLORS.text, border: `1px solid ${showManualTrade ? COLORS.red : COLORS.border}`, borderRadius: 6, padding: '8px 16px', fontSize: 13, fontWeight: 600, cursor: 'pointer' }}>
                 {showManualTrade ? 'Cancel' : 'Manual trade'}
               </button>
               <button onClick={() => { setShowImport(s => !s); setImportNote(null); }}
-                style={{ display: 'flex', alignItems: 'center', gap: 8, background: showImport ? COLORS.panel2 : COLORS.text, color: showImport ? COLORS.muted : COLORS.bg, border: `1px solid ${COLORS.border}`, borderRadius: 6, padding: '8px 16px', fontSize: 13, fontWeight: 600, cursor: 'pointer' }}>
+                style={{ display: 'flex', alignItems: 'center', gap: 8, background: showImport ? 'rgba(240,80,110,0.12)' : COLORS.text, color: showImport ? COLORS.red : COLORS.bg, border: `1px solid ${showImport ? COLORS.red : COLORS.border}`, borderRadius: 6, padding: '8px 16px', fontSize: 13, fontWeight: 600, cursor: 'pointer' }}>
                 {showImport ? 'Cancel' : 'Import data'}
               </button>
             </>
           ) : (
             <>
               <button onClick={() => { setShowManualTrade(s => !s); setImportNote(null); }}
-                style={{ display: 'flex', alignItems: 'center', gap: 8, background: showManualTrade ? COLORS.panel2 : 'none', color: showManualTrade ? COLORS.muted : COLORS.text, border: `1px solid ${COLORS.border}`, borderRadius: 6, padding: '8px 16px', fontSize: 13, fontWeight: 600, cursor: 'pointer' }}>
+                style={{ display: 'flex', alignItems: 'center', gap: 8, background: showManualTrade ? 'rgba(240,80,110,0.12)' : 'none', color: showManualTrade ? COLORS.red : COLORS.text, border: `1px solid ${showManualTrade ? COLORS.red : COLORS.border}`, borderRadius: 6, padding: '8px 16px', fontSize: 13, fontWeight: 600, cursor: 'pointer' }}>
                 {showManualTrade ? 'Cancel' : 'Manual trade'}
               </button>
               <button onClick={() => { setShowSchwabImport(s => !s); setImportNote(null); }}
-                style={{ display: 'flex', alignItems: 'center', gap: 8, background: showSchwabImport ? COLORS.panel2 : COLORS.text, color: showSchwabImport ? COLORS.muted : COLORS.bg, border: `1px solid ${COLORS.border}`, borderRadius: 6, padding: '8px 16px', fontSize: 13, fontWeight: 600, cursor: 'pointer' }}>
+                style={{ display: 'flex', alignItems: 'center', gap: 8, background: showSchwabImport ? 'rgba(240,80,110,0.12)' : COLORS.text, color: showSchwabImport ? COLORS.red : COLORS.bg, border: `1px solid ${showSchwabImport ? COLORS.red : COLORS.border}`, borderRadius: 6, padding: '8px 16px', fontSize: 13, fontWeight: 600, cursor: 'pointer' }}>
                 {showSchwabImport ? 'Cancel' : 'Import trades'}
               </button>
             </>
@@ -1627,7 +1621,7 @@ export default function TradeTracker() {
             style={{ width: '100%', minHeight: 110, background: COLORS.bg, color: COLORS.text, border: `1px solid ${COLORS.border}`, borderRadius: 6, padding: 10, fontSize: 12, fontFamily: MONO, resize: 'vertical', boxSizing: 'border-box' }} />
           <div style={{ display: 'flex', gap: 8, marginTop: 10 }}>
             <button onClick={() => importTrades(importText)} disabled={!importText.trim()}
-              style={{ background: COLORS.text, color: COLORS.bg, border: 'none', borderRadius: 6, padding: '7px 14px', fontSize: 12.5, fontWeight: 600, cursor: importText.trim() ? 'pointer' : 'default', opacity: importText.trim() ? 1 : 0.5 }}>
+              style={{ background: COLORS.green, color: COLORS.bg, border: 'none', borderRadius: 6, padding: '7px 14px', fontSize: 12.5, fontWeight: 700, cursor: importText.trim() ? 'pointer' : 'default', opacity: importText.trim() ? 1 : 0.5 }}>
               Load trades
             </button>
           </div>
@@ -1646,7 +1640,7 @@ export default function TradeTracker() {
             style={{ width: '100%', minHeight: 120, background: COLORS.bg, color: COLORS.text, border: `1px solid ${COLORS.border}`, borderRadius: 6, padding: 10, fontSize: 12, fontFamily: MONO, resize: 'vertical', boxSizing: 'border-box' }} />
           <div style={{ display: 'flex', gap: 8, marginTop: 10 }}>
             <button onClick={() => importSchwabTrades(schwabImportText)} disabled={!schwabImportText.trim()}
-              style={{ background: COLORS.text, color: COLORS.bg, border: 'none', borderRadius: 6, padding: '7px 14px', fontSize: 12.5, fontWeight: 600, cursor: schwabImportText.trim() ? 'pointer' : 'default', opacity: schwabImportText.trim() ? 1 : 0.5 }}>
+              style={{ background: COLORS.green, color: COLORS.bg, border: 'none', borderRadius: 6, padding: '7px 14px', fontSize: 12.5, fontWeight: 700, cursor: schwabImportText.trim() ? 'pointer' : 'default', opacity: schwabImportText.trim() ? 1 : 0.5 }}>
               Load trades
             </button>
           </div>
@@ -2130,7 +2124,8 @@ export default function TradeTracker() {
       )}
 
       {showBackup && (
-        <BackupModal onClose={() => setShowBackup(false)} onExported={setBackupMeta} />
+        <BackupModal onClose={() => setShowBackup(false)} onExported={setBackupMeta}
+          csv={{ count: realized.length, account: activeAccount === 'robinhood' ? 'Robinhood' : 'Schwab', onExport: exportCsv }} />
       )}
 
       {editingTrade && (
@@ -2244,23 +2239,30 @@ function EditTradeModal({ trade, isRobinhood, onSave, onClose }) {
 
 function TickerPnlModal({ tickerByMonth, onClose }) {
   const ALL = '__all__';
+  // Pick a year (or all time), then optionally one month within it.
+  const [selYear, setSelYear] = useState(ALL);
   const [selMonth, setSelMonth] = useState(ALL);
+  const years = [...new Set(tickerByMonth.map((e) => e.key.split('-')[0]))].sort((a, b) => b.localeCompare(a));
+  const monthsInYear = selYear === ALL ? [] : tickerByMonth.filter((e) => e.key.startsWith(`${selYear}-`)).map((e) => e.key).sort();
 
-  const tickers = selMonth === ALL
-    ? (() => {
-        const agg = {};
-        for (const { tickers: t } of tickerByMonth)
-          for (const [ticker, d] of t) {
-            if (!agg[ticker]) agg[ticker] = { pnl: 0, count: 0 };
-            agg[ticker].pnl += d.pnl;
-            agg[ticker].count += d.count;
-          }
-        return Object.entries(agg).sort((a, b) => b[1].pnl - a[1].pnl);
-      })()
-    : (tickerByMonth.find((e) => e.key === selMonth)?.tickers ?? []);
+  const tickers = (() => {
+    const agg = {};
+    for (const { key, tickers: t } of tickerByMonth) {
+      if (selYear !== ALL && !key.startsWith(`${selYear}-`)) continue;
+      if (selMonth !== ALL && key !== selMonth) continue;
+      for (const [ticker, d] of t) {
+        if (!agg[ticker]) agg[ticker] = { pnl: 0, count: 0 };
+        agg[ticker].pnl += d.pnl;
+        agg[ticker].count += d.count;
+      }
+    }
+    return Object.entries(agg).sort((a, b) => b[1].pnl - a[1].pnl);
+  })();
 
   const total = tickers.reduce((s, [, d]) => s + d.pnl, 0);
-  const isAll = selMonth === ALL;
+  const isAll = selYear === ALL;
+  const scope = isAll ? 'Overall' : selMonth === ALL ? selYear : `${MONTHS[parseInt(selMonth.split('-')[1], 10) - 1]} ${selYear}`;
+  const selStyle = { background: COLORS.panel2, color: COLORS.text, border: `1px solid ${COLORS.border}`, borderRadius: 5, padding: '3px 8px', fontSize: 12, fontFamily: SANS, cursor: 'pointer', outline: 'none' };
   const maxAbs = Math.max(1, ...tickers.map(([, d]) => Math.abs(d.pnl)));
   const winners = tickers.filter(([, d]) => d.pnl >= 0).length;
   const losers = tickers.length - winners;
@@ -2273,20 +2275,22 @@ function TickerPnlModal({ tickerByMonth, onClose }) {
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 14 }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
             <div style={{ fontSize: 15, fontWeight: 700 }}>P&L by Ticker</div>
-            <select value={selMonth} onChange={(e) => setSelMonth(e.target.value)}
-              style={{ background: COLORS.panel2, color: COLORS.text, border: `1px solid ${COLORS.border}`, borderRadius: 5, padding: '3px 8px', fontSize: 12, fontFamily: SANS, cursor: 'pointer', outline: 'none' }}>
+            <select value={selYear} onChange={(e) => { setSelYear(e.target.value); setSelMonth(ALL); }} style={selStyle} aria-label="Year">
               <option value={ALL}>All Time</option>
-              {tickerByMonth.map(({ key }) => {
-                const [ky, km] = key.split('-');
-                return <option key={key} value={key}>{MONTHS[parseInt(km, 10) - 1]} {ky}</option>;
-              })}
+              {years.map((y) => <option key={y} value={y}>{y}</option>)}
             </select>
+            {selYear !== ALL && (
+              <select value={selMonth} onChange={(e) => setSelMonth(e.target.value)} style={selStyle} aria-label="Month">
+                <option value={ALL}>All months</option>
+                {monthsInYear.map((key) => <option key={key} value={key}>{MONTHS[parseInt(key.split('-')[1], 10) - 1]}</option>)}
+              </select>
+            )}
           </div>
           <button onClick={onClose}
             style={{ background: 'none', border: 'none', color: COLORS.dim, cursor: 'pointer', fontSize: 20, lineHeight: 1, padding: 4 }}>×</button>
         </div>
         {tickers.length === 0 ? (
-          <div style={{ fontSize: 13, color: COLORS.dim }}>No trades{isAll ? '.' : ' this month.'}</div>
+          <div style={{ fontSize: 13, color: COLORS.dim }}>No trades{isAll ? '.' : ` in ${scope}.`}</div>
         ) : (
           <>
             <div style={{ display: 'flex', gap: 16, fontSize: 11.5, color: COLORS.muted, paddingBottom: 12, marginBottom: 12, borderBottom: `1px solid ${COLORS.border}` }}>
@@ -2314,7 +2318,7 @@ function TickerPnlModal({ tickerByMonth, onClose }) {
               })}
             </div>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', paddingTop: 14, marginTop: 14, borderTop: `1px solid ${COLORS.border}` }}>
-              <div style={{ fontSize: 12, fontWeight: 700, color: COLORS.muted }}>{isAll ? 'Overall total' : 'Month total'}</div>
+              <div style={{ fontSize: 12, fontWeight: 700, color: COLORS.muted }}>{scope} total</div>
               <div style={{ fontFamily: MONO, fontSize: 14, fontWeight: 700, color: total >= 0 ? COLORS.green : COLORS.red }}>{fmt(total)}</div>
             </div>
           </>
@@ -2348,7 +2352,7 @@ function formatBackupAge(iso) {
   return days <= 0 ? `today, ${when}` : `${days} day${days === 1 ? '' : 's'} ago (${when})`;
 }
 
-function BackupModal({ onClose, onExported }) {
+function BackupModal({ onClose, onExported, csv }) {
   const [importText, setImportText] = useState('');
   const [fileName, setFileName] = useState(null);
   const [copied, setCopied] = useState(false);
@@ -2443,6 +2447,20 @@ function BackupModal({ onClose, onExported }) {
           <summary style={{ fontSize: 11.5, color: COLORS.dim, cursor: 'pointer', marginBottom: 8 }}>Show backup JSON</summary>
           <textarea readOnly value={exportJson} onClick={(e) => e.target.select()} style={textareaStyle} />
         </details>
+
+        {csv && (
+          <>
+            <div style={{ ...sectionLabel, marginTop: 20 }}>Spreadsheet</div>
+            <div style={blurb}>
+              Your closed {csv.account} trades as a CSV for Excel or Google Sheets ({csv.count} trade{csv.count === 1 ? '' : 's'}).
+              Not a backup: it can’t be loaded back in.
+            </div>
+            <button onClick={csv.onExport} disabled={!csv.count}
+              style={{ ...secondaryBtn, cursor: csv.count ? 'pointer' : 'default', opacity: csv.count ? 1 : 0.5 }}>
+              <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}><Download size={13} /> Export trades to CSV</span>
+            </button>
+          </>
+        )}
 
         <div style={{ ...sectionLabel, marginTop: 20 }}>Import</div>
         <div style={blurb}>
