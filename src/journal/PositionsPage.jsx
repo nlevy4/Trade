@@ -13,12 +13,20 @@ const daysSince = (iso) => {
   const a = new Date(`${iso}T12:00:00`); const b = new Date(); b.setHours(12, 0, 0, 0);
   return Math.max(0, Math.round((b - a) / 86400000));
 };
+const ACCT_KEY = 'positions-account';
 const FILTERS = [{ id: 'all', label: 'All' }, { id: null, label: 'Active' }, ...HOLD_TYPES];
 
 export default function PositionsPage({ rows, store, onOpen, onEditChoices }) {
   const [filter, setFilter] = useState('all');
-  const open = useMemo(() => rows.filter((r) => r.trade.status === 'open'), [rows]);
-  const multiAccount = new Set(open.map((r) => accountName(r.trade.account))).size > 1;
+  const [acctPick, setAcctPick] = useState(() => { try { return localStorage.getItem(ACCT_KEY) || ''; } catch { return ''; } });
+  const allOpen = useMemo(() => rows.filter((r) => r.trade.status === 'open'), [rows]);
+  // One account at a time (Individual / Roth IRA) so Size and Risk totals
+  // are percents of a single account.
+  const accounts = useMemo(() => [...new Set(allOpen.map((r) => accountName(r.trade.account)))].sort(), [allOpen]);
+  const acct = accounts.includes(acctPick) ? acctPick : accounts.includes('Individual') ? 'Individual' : accounts[0];
+  const pickAcct = (a) => { setAcctPick(a); try { localStorage.setItem(ACCT_KEY, a); } catch { /* view preference */ } };
+  const open = useMemo(() => allOpen.filter((r) => accountName(r.trade.account) === acct), [allOpen, acct]);
+  const multiAccount = false;
   const order = (r) => [null, ...HOLD_TYPES.map((h) => h.id)].indexOf(holdTypeOf(r.entry));
   const shown = useMemo(() => open
     .filter((r) => filter === 'all' || holdTypeOf(r.entry) === filter)
@@ -45,6 +53,16 @@ export default function PositionsPage({ rows, store, onOpen, onEditChoices }) {
         <div style={{ display: 'flex', alignItems: 'baseline', gap: 10, flexWrap: 'wrap' }}>
           <div style={{ fontSize: 22, fontWeight: 800 }}>Positions</div>
           <div style={{ fontSize: 22, fontWeight: 800, color: COLORS.dim }}>{open.length} open</div>
+          {accounts.length > 1 && (
+            <div style={{ display: 'flex', alignSelf: 'center', background: COLORS.bg, border: `1px solid ${COLORS.border}`, borderRadius: 8, padding: 3, gap: 2, marginLeft: 6 }}>
+              {accounts.map((a) => (
+                <button key={a} onClick={() => pickAcct(a)}
+                  style={{ background: acct === a ? COLORS.text : 'none', color: acct === a ? COLORS.bg : COLORS.muted, border: 'none', borderRadius: 6, padding: '4px 12px', fontSize: 12, fontWeight: 600, cursor: 'pointer' }}>
+                  {a} <span style={{ opacity: 0.7, fontFamily: MONO }}>{allOpen.filter((r) => accountName(r.trade.account) === a).length}</span>
+                </button>
+              ))}
+            </div>
+          )}
           <div style={{ marginLeft: 'auto', display: 'flex', gap: 6, flexWrap: 'wrap' }}>
             {FILTERS.map((f) => {
               const n = countFor(f.id);
