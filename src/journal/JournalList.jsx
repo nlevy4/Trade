@@ -1,11 +1,11 @@
-// Journal list: open positions pinned on top, then closed trades grouped by
+// Journal list: a link to open positions, then closed trades grouped by
 // the day they closed (newest first), with filters and day notes.
 import { useMemo, useState } from 'react';
 import { AlertCircle, ChevronDown, ChevronRight, StickyNote } from 'lucide-react';
 import { COLORS, MONO } from '../theme.js';
 import { HOLD_TYPES, findItem, holdTypeOf, itemLabel, riskOf, tradeStyleOf } from '../lib/journal.js';
 import {
-  Btn, Chip, DraftText, HOLD_COLORS, HoldMenu, HoldTag, StatusBadge, accountName, fmtDay, inputStyle, money, panel, pct, pnlColor,
+  Btn, Chip, DraftText, HoldMenu, HoldTag, StatusBadge, accountName, fmtDay, inputStyle, money, panel, pct, pnlColor,
   price, rMult, sectionLabel, sideLabel,
 } from './ui.jsx';
 
@@ -127,92 +127,16 @@ function DayGroup({ day, rows, note, onNote, settings, accountSizes, onOpenRow, 
   );
 }
 
-// Open positions as a compact tabbed strip: Active trades get full rows (the
-// day-to-day focus); long-term and bag holds are small tiles so they don't
-// push the journal down. Tab and collapsed state are remembered.
-const OPEN_UI_KEY = 'journal-open-ui';
-const readOpenUi = () => { try { return JSON.parse(localStorage.getItem(OPEN_UI_KEY)) || {}; } catch { return {}; } };
-
-function HoldTile({ row, color, onOpen, onHoldType }) {
-  const { trade, entry } = row;
-  return (
-    <div role="button" onClick={onOpen} title={`${trade.label} · opened ${trade.openDate}`}
-      style={{ display: 'flex', alignItems: 'center', gap: 6, background: COLORS.bg, border: `1px solid ${COLORS.border}`, borderLeft: `3px solid ${color}`, borderRadius: 7, padding: '6px 6px 6px 9px', cursor: 'pointer', minWidth: 0 }}
-      onMouseEnter={(e) => { e.currentTarget.style.background = COLORS.panel2; }}
-      onMouseLeave={(e) => { e.currentTarget.style.background = COLORS.bg; }}>
-      <div style={{ minWidth: 0, flex: 1 }}>
-        <div style={{ fontWeight: 700, fontSize: 12.5, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{trade.label}</div>
-        <div style={{ fontSize: 10.5, color: COLORS.dim, fontFamily: MONO, whiteSpace: 'nowrap' }}>
-          {trade.openQty} · {trade.holdDays}d{trade.account ? ` · ${accountName(trade.account)}` : ''}
-        </div>
-      </div>
-      <HoldMenu value={holdTypeOf(entry)} types={HOLD_TYPES} onChange={(v) => onHoldType(row, v)} />
-    </div>
-  );
-}
-
-function OpenPositions({ groups, total, settings, accountSizes, onOpenRow, onHoldType }) {
-  const [ui, setUi] = useState(readOpenUi);
-  const update = (patch) => {
-    const next = { ...ui, ...patch };
-    setUi(next);
-    try { localStorage.setItem(OPEN_UI_KEY, JSON.stringify(next)); } catch { /* just a view preference */ }
-  };
-  // Default to the first tab that has positions.
-  const tabId = groups.some((g) => (g.id || 'active') === ui.tab && g.rows.length) ? ui.tab : (groups.find((g) => g.rows.length).id || 'active');
-  const current = groups.find((g) => (g.id || 'active') === tabId);
-  const collapsed = !!ui.collapsed;
-  const color = (g) => (g.id ? HOLD_COLORS[g.id] : COLORS.text);
-  return (
-    <div style={{ ...panel, marginBottom: 18, overflow: 'visible' }}>
-      <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '8px 10px', flexWrap: 'wrap' }}>
-        <button onClick={() => update({ collapsed: !collapsed })} title={collapsed ? 'Show open positions' : 'Hide open positions'}
-          style={{ background: 'none', border: 'none', color: COLORS.dim, cursor: 'pointer', padding: 0, display: 'flex', alignItems: 'center', gap: 6 }}>
-          {collapsed ? <ChevronRight size={14} /> : <ChevronDown size={14} />}
-          <span style={sectionLabel}>Open</span>
-          <span style={{ fontFamily: MONO, fontSize: 11.5, color: COLORS.muted }}>{total}</span>
-        </button>
-        <div style={{ display: 'inline-flex', background: COLORS.bg, border: `1px solid ${COLORS.border}`, borderRadius: 8, padding: 2, gap: 2 }}>
-          {groups.map((g) => {
-            const id = g.id || 'active';
-            const on = !collapsed && id === tabId;
-            const empty = !g.rows.length;
-            return (
-              <button key={id} disabled={empty} onClick={() => update({ tab: id, collapsed: false })}
-                style={{ display: 'flex', alignItems: 'center', gap: 6, background: on ? COLORS.panel2 : 'none', border: 'none', borderRadius: 6, padding: '4px 10px', fontSize: 12, fontWeight: on ? 700 : 500, color: empty ? COLORS.dim : on ? COLORS.text : COLORS.muted, cursor: empty ? 'default' : 'pointer', opacity: empty ? 0.5 : 1 }}>
-                <span style={{ width: 7, height: 7, borderRadius: '50%', background: color(g), opacity: g.id ? 1 : 0.6 }} />
-                {g.id ? g.label : 'Active'}
-                <span style={{ fontFamily: MONO, fontSize: 11, color: COLORS.dim }}>{g.rows.length}</span>
-              </button>
-            );
-          })}
-        </div>
-      </div>
-      {!collapsed && current && (current.id ? (
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(150px, 1fr))', gap: 6, padding: '2px 10px 10px' }}>
-          {current.rows.map((r) => <HoldTile key={r.trade.id} row={r} color={color(current)} onOpen={() => onOpenRow(r)} onHoldType={onHoldType} />)}
-        </div>
-      ) : (
-        <div>
-          {current.rows.map((r) => (
-            <TradeRow key={r.trade.id} row={r} settings={settings} accountSizes={accountSizes} onOpen={() => onOpenRow(r)} onHoldType={onHoldType} />
-          ))}
-        </div>
-      ))}
-    </div>
-  );
-}
-
 const firstOfMonth = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-01`; };
 
-export default function JournalList({ rows, settings, store, accounts, filters, setFilters, onOpen, onEditChoices }) {
+export default function JournalList({ rows, settings, store, accounts, filters, setFilters, onOpen, onEditChoices, onOpenPositions }) {
   const [daysShown, setDaysShown] = useState(DAYS_PER_PAGE);
   const [cutoff, setCutoff] = useState(firstOfMonth);
   const [daysUi, setDaysUi] = useState(readDaysUi);
   const saveDaysUi = (next) => { setDaysUi(next); try { localStorage.setItem(DAYS_UI_KEY, JSON.stringify(next)); } catch { /* view preference */ } };
   const isCollapsed = (day) => (daysUi.mode === 'closed') !== !!daysUi.flip[day];
   const toggleDay = (day) => { const flip = { ...daysUi.flip }; if (flip[day]) delete flip[day]; else flip[day] = true; saveDaysUi({ ...daysUi, flip }); };
-  const { open, closed } = useMemo(() => filterRows(rows, filters), [rows, filters]);
+  const { closed } = useMemo(() => filterRows(rows, filters), [rows, filters]);
   const days = useMemo(() => {
     const map = new Map();
     for (const r of closed) {
@@ -227,14 +151,8 @@ export default function JournalList({ rows, settings, store, accounts, filters, 
     return c;
   }, [rows]);
   const closedIds = useMemo(() => closed.map((r) => r.trade.id), [closed]);
-  // Open positions split into active trades, then long-term holds, then bag
-  // holds; the review page steps through them in that same order.
-  const openGroups = useMemo(() => {
-    const groups = [{ id: null, label: 'Active trades', rows: [] }, ...HOLD_TYPES.map((h) => ({ ...h, rows: [] }))];
-    for (const r of open) groups.find((g) => g.id === holdTypeOf(r.entry)).rows.push(r);
-    return groups;
-  }, [open]);
-  const openIds = useMemo(() => openGroups.flatMap((g) => g.rows.map((r) => r.trade.id)), [openGroups]);
+  // Open positions live on the Positions page; the Journal just links there.
+  const openCount = useMemo(() => rows.filter((r) => r.trade.status === 'open').length, [rows]);
   const set = (patch) => { setFilters({ ...filters, ...patch }); setDaysShown(DAYS_PER_PAGE); };
   const filtered = JSON.stringify(filters) !== JSON.stringify(DEFAULT_FILTERS);
   const visibleSetups = settings.lists.setups;
@@ -288,10 +206,14 @@ export default function JournalList({ rows, settings, store, accounts, filters, 
         {filtered && <Btn small onClick={() => set(DEFAULT_FILTERS)}>Reset filters</Btn>}
       </div>
 
-      {open.length > 0 && (
-        <OpenPositions groups={openGroups} total={open.length} settings={settings} accountSizes={store.accountSizes}
-          onOpenRow={(r) => onOpen(r.trade.id, openIds)}
-          onHoldType={(row, v) => store.updateEntry(row.trade, row.entryId, { holdType: v })} />
+      {openCount > 0 && onOpenPositions && (
+        <button onClick={onOpenPositions}
+          style={{ display: 'flex', alignItems: 'center', gap: 8, width: '100%', background: 'none', border: `1px solid ${COLORS.border}`, borderRadius: 8, padding: '7px 12px', marginBottom: 14, color: COLORS.muted, fontSize: 12.5, cursor: 'pointer', textAlign: 'left' }}>
+          <span style={sectionLabel}>Open</span>
+          <span style={{ fontFamily: MONO, color: COLORS.text }}>{openCount}</span>
+          <span>position{openCount === 1 ? '' : 's'} — stops, size and risk are on the Positions page</span>
+          <ChevronRight size={14} style={{ marginLeft: 'auto' }} />
+        </button>
       )}
 
       {days.length === 0 ? (

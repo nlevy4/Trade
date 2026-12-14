@@ -79,6 +79,6 @@ export default function JournalApp({ view, navigate, rows, store, accounts }) {
   return (
     <JournalList rows={rows} settings={settings} store={store} accounts={accounts} filters={filters} setFilters={setFilters}
       onOpen={(tradeId, queue) => navigate({ name: 'review', tradeId, queue, from: 'journal' })}
-      onEditChoices={() => editChoices(null)} />
+      onEditChoices={() => editChoices(null)} onOpenPositions={() => navigate({ name: 'positions' })} />
   );
 }

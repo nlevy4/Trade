@@ -5,7 +5,7 @@ import { useMemo, useState } from 'react';
 import { AlertCircle } from 'lucide-react';
 import { COLORS, MONO } from '../theme.js';
 import { HOLD_TYPES, holdTypeOf, positionMetrics } from '../lib/journal.js';
-import { Btn, Chip, DraftText, HoldTag, accountName, fmtShort, panel, plainMoney, price, sideLabel } from './ui.jsx';
+import { Btn, Chip, DraftText, HoldMenu, HoldTag, accountName, fmtShort, panel, plainMoney, price, sideLabel } from './ui.jsx';
 
 const pctCell = (v, digits = 2) => (v == null ? '-' : `${v < 0 ? '−' : ''}${Math.abs(v * 100).toFixed(digits)}%`);
 const daysSince = (iso) => {
@@ -106,6 +106,7 @@ export default function PositionsPage({ rows, store, onOpen, onEditChoices }) {
                       <span style={{ fontWeight: 700, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={trade.label}>{trade.label}</span>
                       {m.stop == null && <span title="No stop set"><AlertCircle size={13} color={COLORS.amber} /></span>}
                       <HoldTag value={holdTypeOf(entry)} types={HOLD_TYPES} />
+                      <span style={{ marginLeft: 'auto' }}><HoldMenu value={holdTypeOf(entry)} types={HOLD_TYPES} onChange={(v) => store.updateEntry(trade, r.entryId, { holdType: v })} /></span>
                     </div>
                     {multiAccount && <span style={{ fontSize: 12, color: COLORS.muted }}>{accountName(trade.account)}</span>}
                     <span style={{ color: short ? COLORS.red : COLORS.green, fontWeight: 600, fontSize: 12.5 }}>{trade.isSpread ? sideLabel(trade).replace(' spread', '') : short ? 'Short' : 'Long'}</span>
